@@ -248,7 +248,10 @@ export async function GET(request: NextRequest) {
         vendorCount: vendors.length,
         filingMethod: 'IRS FIRE System'
       }
-    ]
+    ].filter(
+      // Sin empleados no hay nomina que declarar: ni 941 ni W-2.
+      (o) => employees.length > 0 || (o.type !== 'Payroll Tax (Form 941)' && o.type !== 'Form W-2')
+    )
 
     // Configuración fiscal
     const taxSettings = {

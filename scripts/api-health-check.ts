@@ -118,7 +118,6 @@ async function runHealthCheck() {
     
     // Payroll
     { name: 'Employees', method: 'GET', url: `/api/employees?companyId=${COMPANY_ID}` },
-    { name: 'Payroll', method: 'GET', url: `/api/payroll?companyId=${COMPANY_ID}` },
     
     // Tax
     { name: 'Tax Rates', method: 'GET', url: `/api/tax/rates?companyId=${COMPANY_ID}` },

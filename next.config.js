@@ -64,6 +64,15 @@ const nextConfig = {
     ]
   },
 
+  // Nómina y Presupuestos se quitaron (no tenían ni un registro). Un enlace
+  // guardado lleva al inicio en vez de a la página genérica «en construcción».
+  async redirects() {
+    return [
+      { source: '/company/payroll/:path*', destination: '/company', permanent: false },
+      { source: '/company/budgets/:path*', destination: '/company', permanent: false },
+    ]
+  },
+
   // Webpack optimizations
   webpack: (config, { dev, isServer }) => {
     // Optimizaciones solo en producción
