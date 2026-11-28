@@ -91,7 +91,7 @@ describe('el aviso de "debes mas de lo que vale" usa la cancelacion real', () =>
   };
 
   it('sin payoff se mide contra el saldo de capital', () => {
-    const a = alerts(base).find((x) => x.title === 'Debes mas de lo que vale')!;
+    const a = alerts(base).find((x) => x.title === 'Debes más de lo que vale')!;
 
     expect(a.detail).toContain('Saldo');
     expect(a.detail).toContain('34,448.79');
@@ -99,17 +99,17 @@ describe('el aviso de "debes mas de lo que vale" usa la cancelacion real', () =>
 
   it('con payoff se mide contra lo que de verdad libera el titulo', () => {
     const a = alerts({ ...base, payoffAmount: 34754.74 }).find(
-      (x) => x.title === 'Debes mas de lo que vale'
+      (x) => x.title === 'Debes más de lo que vale'
     )!;
 
-    expect(a.detail).toContain('Cancelacion');
+    expect(a.detail).toContain('Cancelación');
     expect(a.detail).toContain('34,754.74');
   });
 
   it('la cancelacion agranda el agujero, no lo maquilla', () => {
-    const conSaldo = alerts(base).find((x) => x.title === 'Debes mas de lo que vale')!;
+    const conSaldo = alerts(base).find((x) => x.title === 'Debes más de lo que vale')!;
     const conPayoff = alerts({ ...base, payoffAmount: 34754.74 }).find(
-      (x) => x.title === 'Debes mas de lo que vale'
+      (x) => x.title === 'Debes más de lo que vale'
     )!;
 
     expect(conPayoff.detail).not.toEqual(conSaldo.detail);
