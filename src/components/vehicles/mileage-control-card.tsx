@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   Car,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Gauge,
   History,
@@ -20,8 +19,8 @@ import {
  *
  * Se tiene que entender en cinco segundos: cuantas millas lleva, cuando toca
  * el proximo cambio de aceite y si va bien, justo o tarde. Eso va arriba y en
- * grande. Debajo, lo que se ha gastado y el historial por años. El detalle
- * del motor de reemplazo existe, pero plegado: no es lo que se viene a mirar.
+ * grande. Justo debajo, el motor de reemplazo cuando lo hay, porque el aceite
+ * se cuenta en millas del motor. Luego, lo gastado y el historial por años.
  *
  * El componente no calcula millas. Todo llega resuelto de
  * /api/accounting/vehicle-maintenance.
@@ -245,6 +244,12 @@ export function MileageControlCard({
                 {asset.name}
               </h2>
               {asset.vin && <p className="truncate text-xs text-gray-500">VIN {asset.vin}</p>}
+              {data.baseline.source === 'improvement' && (
+                <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-800">
+                  <Wrench className="h-3 w-3" />
+                  Motor de reemplazo · lleva {miles(status.engineMilesNow)}
+                </p>
+              )}
             </div>
           </div>
           <span
@@ -320,6 +325,8 @@ export function MileageControlCard({
         </div>
       </section>
 
+      <EngineDetails data={data} />
+
       {/* Lo que se ha gastado */}
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Estadísticas">
         <Tile
@@ -348,8 +355,6 @@ export function MileageControlCard({
       </section>
 
       <Timeline data={data} onDeleteRecord={onDeleteRecord} />
-
-      <EngineDetails data={data} />
     </div>
   )
 }
@@ -457,9 +462,11 @@ function StaleReading({
         : ''
 
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-white/80 p-3 text-sm text-gray-700 ring-1 ring-amber-200">
-      <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+    // En el movil el boton va debajo: al lado, el texto quedaba en una columna
+    // de una palabra por linea.
+    <div className="mt-4 flex flex-col items-start gap-2 rounded-xl bg-white/80 p-3 text-sm text-gray-700 ring-1 ring-amber-200 sm:flex-row sm:items-center sm:gap-3">
       <p className="min-w-0 flex-1">
+        <Clock className="mr-1.5 inline h-4 w-4 -translate-y-px text-amber-600" />
         La lectura es de hace <strong>{days} días</strong>. A tu ritmo, hoy el odómetro rondaría{' '}
         <strong>~{miles(estimate.odometer)}</strong>. {consequence}
       </p>
@@ -482,6 +489,7 @@ function Timeline({
   onDeleteRecord,
 }: Readonly<{ data: MaintenanceData; onDeleteRecord?: (id: string) => void }>) {
   const { timeline, baseline } = data
+  const replaced = baseline.source === 'improvement'
   const years = new Map<number, MaintenanceData['timeline']>()
   for (const entry of timeline) {
     const y = new Date(entry.record.date).getUTCFullYear()
@@ -525,6 +533,9 @@ function Timeline({
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-medium text-gray-500">
                           {longDay(e.record.date)} · {miles(e.record.odometer)}
+                          {replaced && (
+                            <span className="text-blue-700"> · motor {miles(e.engineMiles)}</span>
+                          )}
                         </p>
                         <p className="mt-0.5 text-sm font-semibold text-[#0D2942]">
                           {e.types.map((t) => SERVICE_LABEL[t]).join(' · ')}
@@ -585,42 +596,91 @@ function Timeline({
 }
 
 /**
- * El motor de reemplazo, plegado.
+ * El motor de reemplazo, a la vista.
  *
- * Es cierto y hace falta para entender las millas del motor, pero no es lo
- * que se viene a mirar: abierto de entrada, tapaba el dato importante.
+ * El aceite es del motor y la lectura, del odometro: con un motor de segunda
+ * mano las dos cuentas van separadas, y el conductor necesita ver las dos.
+ * Estuvo plegado al final de la pagina y no se encontraba.
  */
 function EngineDetails({ data }: Readonly<{ data: MaintenanceData }>) {
-  const { baseline, status } = data
+  const { asset, baseline, status } = data
   if (baseline.source !== 'improvement') return null
 
+  const gap = baseline.odometer - baseline.engineMiles
+  const withThisEngine = Math.max(0, status.engineMilesNow - baseline.engineMiles)
+  const overdue = status.milesRemaining < 0
+
   return (
-    <details className="group rounded-2xl border border-gray-200 bg-white shadow-sm">
-      <summary className="flex cursor-pointer list-none items-center gap-2 p-5 [&::-webkit-details-marker]:hidden">
-        <Wrench className="h-5 w-5 text-[#0077C5]" />
-        <span className="font-semibold text-[#0D2942]">Motor de reemplazo</span>
-        <span className="text-sm text-gray-500">· lleva {miles(status.engineMilesNow)}</span>
-        <ChevronDown className="ml-auto h-4 w-4 text-gray-400 transition group-open:rotate-180" />
-      </summary>
-      <div className="space-y-3 border-t border-gray-100 p-5 pt-4 text-sm text-gray-700">
-        <p>
-          El motor se cambió{baseline.date ? ` el ${serviceDay(baseline.date)}` : ''} con el
-          odómetro en {miles(baseline.odometer)}, y el nuevo ya traía{' '}
-          {miles(baseline.engineMiles)}. Por eso el motor y el odómetro no marcan lo mismo.
-        </p>
-        <p>
-          No hace falta hacer cuentas: <strong>apunta siempre lo que marca el odómetro</strong> y
-          las millas del motor se calculan solas.
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Tile label="Motor hoy" value={miles(status.engineMilesNow)} />
-          <Tile
-            label={status.milesRemaining < 0 ? 'Motor cuando tocaba' : 'Motor en el próximo cambio'}
-            value={miles(status.engineMilesAtNextChange)}
-          />
+    <section
+      className="rounded-2xl border border-blue-100 bg-white p-5 shadow-sm"
+      aria-label="Motor de reemplazo"
+    >
+      <div className="flex items-start gap-2">
+        <Wrench className="mt-0.5 h-5 w-5 shrink-0 text-[#0077C5]" />
+        <div className="min-w-0">
+          <h3 className="font-semibold text-[#0D2942]">Motor de reemplazo</h3>
+          {baseline.label && baseline.label.toLowerCase() !== 'motor de reemplazo' && (
+            <p className="text-sm text-gray-500">{baseline.label}</p>
+          )}
         </div>
       </div>
-    </details>
+
+      <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <EngineStat
+          label="Millas del motor"
+          value={miles(status.engineMilesNow)}
+          note={`traía ${miles(baseline.engineMiles)} al instalarse`}
+          highlight
+        />
+        <EngineStat
+          label={overdue ? 'Debió cambiarse con' : 'Motor en el próximo cambio'}
+          value={miles(status.engineMilesAtNextChange)}
+          note={
+            overdue
+              ? `millas del motor · hace ${miles(Math.abs(status.milesRemaining))}`
+              : `con el odómetro en ${miles(status.nextDueOdometer)}`
+          }
+        />
+        <EngineStat
+          label="Recorridas con este motor"
+          value={miles(withThisEngine)}
+          note={`odómetro ${miles(baseline.odometer)} → ${miles(asset.currentMileage)}`}
+        />
+        <EngineStat
+          label="Instalado"
+          value={baseline.date ? serviceDay(baseline.date) : '—'}
+          note={`con el odómetro en ${miles(baseline.odometer)}`}
+        />
+      </div>
+
+      <p className="mt-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-900">
+        El odómetro marca las millas del chasis y el motor, las suyas. El motor instalado
+        {baseline.date ? ` el ${serviceDay(baseline.date)}` : ''} traía{' '}
+        <strong>{miles(baseline.engineMiles)}</strong> con el odómetro en{' '}
+        {miles(baseline.odometer)}, así que las dos cuentas van separadas por{' '}
+        <strong>{miles(gap)}</strong>. Apunta siempre <strong>lo que marca el odómetro</strong>:
+        las millas del motor se calculan solas.
+      </p>
+    </section>
+  )
+}
+
+function EngineStat({
+  label,
+  value,
+  note,
+  highlight,
+}: Readonly<{ label: string; value: string; note?: string; highlight?: boolean }>) {
+  return (
+    <div
+      className={`min-w-0 rounded-xl p-3 ring-1 ${
+        highlight ? 'bg-blue-50 ring-blue-100' : 'bg-gray-50 ring-gray-100'
+      }`}
+    >
+      <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</p>
+      <p className="mt-1 text-xl font-bold text-[#0D2942]">{value}</p>
+      {note && <p className="mt-0.5 text-xs text-gray-500">{note}</p>}
+    </div>
   )
 }
 
