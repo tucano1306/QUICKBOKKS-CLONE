@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { getVehicleEconomics } from '@/lib/vehicle-economics-service'
+import { getVehicleValue } from '@/lib/vehicle-value-service'
 import {
   resolveAssetAccess,
   userCanAccessCompany,
@@ -22,6 +23,17 @@ export const dynamic = 'force-dynamic'
  * queda en un callejon sin salida que invita a dar de alta un vehiculo que ya
  * existe en otra empresa, y acabas con el mismo activo duplicado.
  */
+/**
+ * La economia contable mas el valor de mercado y el coste de tenerlo. Los
+ * intereses pagados salen del prestamo, asi que el valor se calcula despues.
+ */
+async function withValue(assetId: string) {
+  const economics = await getVehicleEconomics(assetId)
+  if (!economics) return null
+  const value = await getVehicleValue(assetId, { interestPaid: economics.loan?.interestPaid ?? null })
+  return { ...economics, value }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions)
@@ -42,11 +54,11 @@ export async function GET(request: NextRequest) {
           { status: access.status }
         )
       }
-      const economics = await getVehicleEconomics(assetId)
-      if (!economics) {
+      const vehicle = await withValue(assetId)
+      if (!vehicle) {
         return NextResponse.json({ error: 'Activo no encontrado' }, { status: 404 })
       }
-      return NextResponse.json({ vehicles: [economics] })
+      return NextResponse.json({ vehicles: [vehicle] })
     }
 
     if (!companyId) {
@@ -62,7 +74,7 @@ export async function GET(request: NextRequest) {
       orderBy: { purchaseDate: 'desc' },
     })
 
-    const vehicles = (await Promise.all(assets.map((a) => getVehicleEconomics(a.id)))).filter(
+    const vehicles = (await Promise.all(assets.map((a) => withValue(a.id)))).filter(
       (v): v is NonNullable<typeof v> => v !== null
     )
 

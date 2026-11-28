@@ -577,13 +577,13 @@ export function alerts(input: AlertInput): VehicleAlert[] {
   // conoce: el saldo de capital no libera el titulo por si solo.
   const usePayoff = input.payoffAmount != null && input.payoffAmount > 0;
   const owed = usePayoff ? (input.payoffAmount as number) : input.loanStatus.actualBalance;
-  const owedLabel = usePayoff ? 'Cancelacion' : 'Saldo';
+  const owedLabel = usePayoff ? 'Cancelación' : 'Saldo';
   const underwater = owed - input.market.value;
   if (underwater > 0) {
     out.push({
       level: 'danger',
-      title: 'Debes mas de lo que vale',
-      detail: `${owedLabel} ${money(owed)} frente a un valor de mercado de ${money(input.market.value)}. Diferencia de ${money(underwater)}. Si lo vendieras hoy tendrias que poner esa cantidad de tu bolsillo para cancelar el prestamo.`,
+      title: 'Debes más de lo que vale',
+      detail: `${owedLabel} ${money(owed)} frente a un valor de mercado de ${money(input.market.value)}. Diferencia de ${money(underwater)}. Si lo vendieras hoy tendrías que poner esa cantidad de tu bolsillo para cancelar el préstamo.`,
     });
   }
 
@@ -598,8 +598,8 @@ export function alerts(input: AlertInput): VehicleAlert[] {
     if (monthsLeft < input.monthsRemaining) {
       out.push({
         level: 'warning',
-        title: 'La vida util se agota antes que el prestamo',
-        detail: `A ${Math.round(input.milesPerYear).toLocaleString('es')} millas al ano quedan ${yearsLeft.toFixed(1)} anos de vida util, pero ${(input.monthsRemaining / 12).toFixed(1)} anos de cuotas. Serian ${((input.monthsRemaining - monthsLeft) / 12).toFixed(1)} anos pagando un activo ya depreciado del todo.`,
+        title: 'La vida útil se agota antes que el préstamo',
+        detail: `A ${Math.round(input.milesPerYear).toLocaleString('en-US')} millas al año quedan ${yearsLeft.toFixed(1)} años de vida útil, pero ${(input.monthsRemaining / 12).toFixed(1)} años de cuotas. Serían ${((input.monthsRemaining - monthsLeft) / 12).toFixed(1)} años pagando un activo ya depreciado del todo.`,
       });
     }
   }
@@ -609,7 +609,7 @@ export function alerts(input: AlertInput): VehicleAlert[] {
     out.push({
       level: 'warning',
       title: 'Uso muy por encima de lo normal',
-      detail: `${Math.round(input.milesPerYear).toLocaleString('es')} millas al ano, ${(input.milesPerYear / normal).toFixed(1)} veces el uso tipico. El mercado castiga el millaje mas rapido que la depreciacion contable, asi que el valor real cae por debajo de los libros.`,
+      detail: `${Math.round(input.milesPerYear).toLocaleString('en-US')} millas al año, ${(input.milesPerYear / normal).toFixed(1)} veces el uso típico. El mercado castiga el millaje más rápido que la depreciación contable, así que el valor real cae por debajo de los libros.`,
     });
   }
 
@@ -628,10 +628,10 @@ export function alerts(input: AlertInput): VehicleAlert[] {
     const d = input.latestValuationDate;
     out.push({
       level: 'info',
-      title: d ? 'La tasacion se ha quedado vieja' : 'No hay ninguna tasacion',
+      title: d ? 'La tasación se ha quedado vieja' : 'No hay ninguna tasación',
       detail: d
-        ? `La ultima es de ${d.toLocaleDateString('es')} y desde entonces se han recorrido millas, asi que el valor mostrado es una estimacion. Una oferta nueva de CarMax o KBB es gratis y tarda unos minutos.`
-        : 'El valor de mercado mostrado es una estimacion del modelo, no una tasacion. Pide una oferta a CarMax o KBB, que es gratis, y registrala para tener el dato real.',
+        ? `La última es de ${d.toLocaleDateString('es')} y desde entonces se han recorrido millas, así que el valor mostrado es una estimación. Una oferta nueva de CarMax o KBB es gratis y tarda unos minutos.`
+        : 'El valor de mercado mostrado es una estimación del modelo, no una tasación. Pide una oferta a CarMax o KBB, que es gratis, y regístrala para tener el dato real.',
     });
   }
 

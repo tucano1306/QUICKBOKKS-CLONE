@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import { AlertCircle, CheckCircle, Gauge, Plus } from 'lucide-react'
@@ -114,6 +114,22 @@ export default function MileageControlPage() {
     setActiveId(assetId)
     setModal(m)
   }
+
+  // Desde "Registrar mantenimiento" en Valor del vehiculo se llega con
+  // ?registrar=1: el formulario se abre solo, una vez, y el parametro se quita
+  // para que recargar la pagina no lo vuelva a abrir.
+  const autoOpened = useRef(false)
+  useEffect(() => {
+    if (autoOpened.current || vehicles.length === 0) return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('registrar') !== '1') return
+    autoOpened.current = true
+    setActiveId(vehicles[0].asset.id)
+    setModal('service')
+    params.delete('registrar')
+    const qs = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`)
+  }, [vehicles])
 
   const borrar = async (id: string) => {
     if (!window.confirm('¿Borrar este servicio del historial?')) return

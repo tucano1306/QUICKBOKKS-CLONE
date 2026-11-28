@@ -287,7 +287,7 @@ describe('alerts', () => {
 
   it('avisa de que la vida util se agota antes que el prestamo', () => {
     // Es el aviso que la pantalla nunca dio y que motivo todo esto.
-    expect(avisos.some((a) => a.title.includes('vida util se agota'))).toBe(true)
+    expect(avisos.some((a) => a.title.includes('vida útil se agota'))).toBe(true)
   })
 
   it('avisa del uso muy por encima de lo normal', () => {
@@ -295,7 +295,7 @@ describe('alerts', () => {
   })
 
   it('avisa de que no hay tasacion', () => {
-    expect(avisos.some((a) => a.title.includes('No hay ninguna tasacion'))).toBe(true)
+    expect(avisos.some((a) => a.title.includes('No hay ninguna tasación'))).toBe(true)
   })
 
   it('con +60.000 millas el motor NO llega a cubrir el prestamo', () => {
@@ -318,7 +318,7 @@ describe('alerts', () => {
       milesPerYear: 40839,
       monthsRemaining: 36,
     })
-    expect(despues.some((a) => a.title.includes('vida util se agota'))).toBe(true)
+    expect(despues.some((a) => a.title.includes('vida útil se agota'))).toBe(true)
   })
 
   it('una extension suficiente si calla el aviso', () => {
@@ -337,7 +337,7 @@ describe('alerts', () => {
       milesPerYear: 40839,
       monthsRemaining: 36,
     })
-    expect(despues.some((a) => a.title.includes('vida util se agota'))).toBe(false)
+    expect(despues.some((a) => a.title.includes('vida útil se agota'))).toBe(false)
   })
 
   it('un vehiculo sano y con tasacion fresca no genera alarmas graves', () => {

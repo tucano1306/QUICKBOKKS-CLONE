@@ -77,12 +77,18 @@ export function VehicleEconomicsCard({
   onAddImprovement,
   onEditLoan,
   onUpdateMileage,
+  embedded = false,
 }: {
   data: VehicleEconomicsData
   onAddValuation?: () => void
   onAddImprovement?: () => void
   onEditLoan?: () => void
   onUpdateMileage?: () => void
+  /**
+   * Debajo de la ficha de valor: sin cabecera, sin avisos y sin tasaciones,
+   * que ya salen arriba. Solo la parte contable y la financiacion.
+   */
+  embedded?: boolean
 }) {
   const { asset, usage, depreciation: dep, market, loan, ownership: own } = data
   const esTasacion = market.basis === 'appraisal'
@@ -91,6 +97,7 @@ export function VehicleEconomicsCard({
   return (
     <div className="space-y-6">
       {/* Cabecera */}
+      {!embedded && (
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-[#0D2942]">{asset.name}</h2>
@@ -108,9 +115,10 @@ export function VehicleEconomicsCard({
           </button>
         )}
       </div>
+      )}
 
       {/* Avisos: lo que la pantalla anterior nunca decia */}
-      {data.alerts.length > 0 && (
+      {!embedded && data.alerts.length > 0 && (
         <div className="space-y-2">
           {data.alerts.map((a, i) => {
             const s = ALERT_STYLES[a.level]
@@ -387,6 +395,7 @@ export function VehicleEconomicsCard({
       )}
 
       {/* Tasaciones */}
+      {!embedded && (
       <Panel
         title="Tasaciones de mercado"
         icon={<TrendingDown className="h-5 w-5 text-[#2CA01C]" />}
@@ -413,6 +422,7 @@ export function VehicleEconomicsCard({
           </div>
         )}
       </Panel>
+      )}
 
       {/* Mejoras de capital */}
       <Panel

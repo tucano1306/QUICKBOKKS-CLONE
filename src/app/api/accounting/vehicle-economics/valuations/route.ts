@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { resolveAssetAccess } from '@/lib/company-access'
+import { checkOdometerReading } from '@/lib/vehicle-maintenance'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,8 +30,21 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
-    if (Number(value) < 0 || Number(mileage) < 0) {
-      return NextResponse.json({ error: 'El valor y el millaje no pueden ser negativos' }, { status: 400 })
+    const amount = Number(value)
+    const reading = Math.round(Number(mileage))
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return NextResponse.json({ error: 'El valor tiene que ser mayor que cero' }, { status: 400 })
+    }
+    if (!Number.isFinite(reading) || reading < 0) {
+      return NextResponse.json({ error: 'El millaje no es válido' }, { status: 400 })
+    }
+
+    const when = date ? new Date(date) : new Date()
+    if (Number.isNaN(when.getTime())) {
+      return NextResponse.json({ error: 'La fecha no es válida' }, { status: 400 })
+    }
+    if (when.getTime() > Date.now() + 36 * 60 * 60 * 1000) {
+      return NextResponse.json({ error: 'La fecha está en el futuro' }, { status: 400 })
     }
 
     const access = await resolveAssetAccess(session.user.id, assetId)
@@ -41,13 +55,43 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // El millaje de la tasacion entra en la curva del odometro: un digito de
+    // mas desplazaria todo el calculo. Mismas reglas que un servicio.
+    const [asset, anterior, siguiente] = await Promise.all([
+      prisma.asset.findUnique({
+        where: { id: assetId },
+        select: { currentMileage: true, lastMileageUpdate: true },
+      }),
+      prisma.vehicleServiceRecord.findFirst({
+        where: { assetId, date: { lte: when } },
+        orderBy: { odometer: 'desc' },
+        select: { odometer: true },
+      }),
+      prisma.vehicleServiceRecord.findFirst({
+        where: { assetId, date: { gt: when } },
+        orderBy: { odometer: 'asc' },
+        select: { odometer: true, date: true },
+      }),
+    ])
+    const check = checkOdometerReading({
+      reading,
+      lastKnown: asset?.currentMileage ?? null,
+      lastKnownDate: asset?.lastMileageUpdate ?? null,
+      readingDate: when,
+      highestServiceOdometer: anterior?.odometer ?? null,
+      nextService: siguiente,
+    })
+    if (!check.ok) {
+      return NextResponse.json({ error: check.reason }, { status: 400 })
+    }
+
     const valuation = await prisma.assetValuation.create({
       data: {
         assetId,
         companyId: access.companyId,
-        date: date ? new Date(date) : new Date(),
-        value: Number(value),
-        mileage: Number(mileage),
+        date: when,
+        value: amount,
+        mileage: reading,
         source: String(source).trim(),
         notes: notes || null,
       },

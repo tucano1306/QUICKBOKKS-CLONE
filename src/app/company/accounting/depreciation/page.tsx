@@ -3,26 +3,57 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
-import { AlertCircle, CheckCircle, Car } from 'lucide-react'
+import { AlertCircle, CheckCircle, Car, Gauge, Landmark } from 'lucide-react'
 import { useCompany } from '@/contexts/CompanyContext'
 import CompanyTabsLayout from '@/components/layout/company-tabs-layout'
 import {
   VehicleEconomicsCard,
   type VehicleEconomicsData,
 } from '@/components/vehicles/vehicle-economics-card'
-import { FormModal, type Field } from '@/components/vehicles/form-modal'
+import {
+  VehicleValueCard,
+  type ValueAlertView,
+  type VehicleValueData,
+} from '@/components/vehicles/vehicle-value-card'
+import { ValuationFormModal } from '@/components/vehicles/valuation-form-modal'
+import { FormModal } from '@/components/vehicles/form-modal'
 
 /**
- * Detalle economico de los vehiculos.
+ * Valor del vehiculo.
  *
- * Sustituye a la pantalla de depreciacion, que mostraba un unico "Valor
- * Actual" -- en realidad el valor en libros -- y se leia como si fuera lo que
- * pagaria un dealer. Ahora libros, mercado y coste real van separados, y todo
- * el calculo llega ya resuelto desde /api/accounting/vehicle-economics: la
+ * Responde primero a la pregunta del dueño -- cuanto vale hoy y cuanto ha
+ * perdido desde que lo compro -- y debajo deja la parte contable (valor en
+ * libros, prestamo, mejoras de capital), que sirve para los impuestos y no
+ * para saber cuanto te darian por el.
+ *
+ * Todo el calculo llega resuelto de /api/accounting/vehicle-economics: la
  * pantalla no hace aritmetica.
  */
 
 type Modal = 'valuation' | 'improvement' | 'loan' | 'mileage' | null
+
+type VehicleRow = VehicleEconomicsData & { value: VehicleValueData | null }
+
+const SEVERITY: Record<ValueAlertView['level'], number> = { danger: 0, warning: 1, info: 2, good: 3 }
+
+/**
+ * Los avisos del valor y los de la financiacion, en una sola lista.
+ *
+ * Primero lo grave (deber mas de lo que vale); despues los del valor, que son
+ * la pregunta de esta pantalla; y al final el resto de la financiacion por
+ * gravedad. Los de "no hay tasacion" sobran: la ficha ya dice, en grande, que
+ * el valor es estimado y como cambiarlo.
+ */
+function mergedAlerts(v: VehicleRow): ValueAlertView[] {
+  const loan = v.alerts
+    .filter((a) => !/tasaci[oó]n/i.test(a.title))
+    .sort((a, b) => SEVERITY[a.level] - SEVERITY[b.level])
+  return [
+    ...loan.filter((a) => a.level === 'danger'),
+    ...(v.value?.alerts ?? []),
+    ...loan.filter((a) => a.level !== 'danger'),
+  ]
+}
 
 /** Otra empresa del usuario que si tiene vehiculos, para no acabar duplicandolos. */
 interface OtherCompany {
@@ -36,7 +67,7 @@ export default function VehicleDetailsPage() {
   const router = useRouter()
   const { activeCompany, companies, setActiveCompany } = useCompany()
 
-  const [vehicles, setVehicles] = useState<VehicleEconomicsData[]>([])
+  const [vehicles, setVehicles] = useState<VehicleRow[]>([])
   const [elsewhere, setElsewhere] = useState<OtherCompany[]>([])
   const [loading, setLoading] = useState(true)
   const [modal, setModal] = useState<Modal>(null)
@@ -76,26 +107,49 @@ export default function VehicleDetailsPage() {
     setModal(m)
   }
 
-  const submit = async (url: string, method: string, body: Record<string, unknown>, ok: string) => {
+  /**
+   * Guarda y devuelve el error, si lo hay, para que el formulario lo muestre
+   * dentro: un aviso en la pagina quedaba tapado por el propio modal.
+   */
+  const submit = async (
+    url: string,
+    method: string,
+    body: Record<string, unknown> | null,
+    ok: string
+  ): Promise<string | null> => {
     try {
       const res = await fetch(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, assetId: activeId }),
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify({ ...body, assetId: activeId }) : undefined,
       })
-      if (res.ok) {
-        setModal(null)
-        setMessage({ type: 'success', text: ok })
-        await fetchData()
-        setTimeout(() => setMessage(null), 4000)
-      } else {
+      if (!res.ok) {
         const err = await res.json().catch(() => null)
-        setMessage({ type: 'error', text: err?.error || 'No se pudo guardar' })
+        return err?.error || 'No se pudo guardar'
       }
+      setModal(null)
+      setMessage({ type: 'success', text: ok })
+      await fetchData()
+      setTimeout(() => setMessage(null), 4000)
+      return null
     } catch {
-      setMessage({ type: 'error', text: 'No se pudo guardar' })
+      return 'No se pudo conectar con el servidor'
     }
   }
+
+  const deleteValuation = async (assetId: string, id: string) => {
+    if (!window.confirm('¿Borrar esta valoración del historial?')) return
+    setActiveId(assetId)
+    const err = await submit(
+      `/api/accounting/vehicle-economics/valuations?id=${id}`,
+      'DELETE',
+      null,
+      'Valoración borrada'
+    )
+    if (err) setMessage({ type: 'error', text: err })
+  }
+
+  const active = vehicles.find((v) => v.asset.id === activeId)
 
   return (
     <CompanyTabsLayout>
@@ -105,9 +159,9 @@ export default function VehicleDetailsPage() {
             <Car className="h-6 w-6 text-[#2CA01C]" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-[#0D2942]">Vehículo detalles</h1>
-            <p className="text-sm text-gray-500">
-              Valor en libros, valor de mercado y coste real de cada vehículo
+            <h1 className="text-2xl font-bold text-[#0D2942] sm:text-3xl">Valor del vehículo</h1>
+            <p className="text-sm text-gray-600">
+              Cuánto vale hoy, cuánto has perdido y cuánto te cuesta tenerlo
             </p>
           </div>
         </div>
@@ -129,7 +183,7 @@ export default function VehicleDetailsPage() {
           </div>
         )}
 
-        {loading ? (
+        {loading && vehicles.length === 0 ? (
           <div className="rounded-xl border border-gray-100 bg-white p-12 text-center shadow-sm">
             <p className="text-gray-500">Calculando…</p>
           </div>
@@ -176,34 +230,64 @@ export default function VehicleDetailsPage() {
           </div>
         ) : (
           vehicles.map((v) => (
-            <div key={v.asset.id} className="rounded-2xl bg-gray-50/60 p-4 sm:p-6">
-              <VehicleEconomicsCard
-                data={v}
-                onAddValuation={() => open('valuation', v.asset.id)}
-                onAddImprovement={() => open('improvement', v.asset.id)}
-                onEditLoan={() => open('loan', v.asset.id)}
-                onUpdateMileage={() => open('mileage', v.asset.id)}
-              />
+            <div key={v.asset.id} className="space-y-6">
+              {v.value && (
+                <VehicleValueCard
+                  name={v.asset.name}
+                  vin={v.asset.vin}
+                  value={v.value}
+                  alerts={mergedAlerts(v)}
+                  onUpdateValue={() => open('valuation', v.asset.id)}
+                  onDeleteValuation={(id) => deleteValuation(v.asset.id, id)}
+                />
+              )}
+
+              {/* La parte contable: libros, prestamo y mejoras */}
+              <section
+                className="rounded-2xl bg-gray-50/70 p-4 sm:p-6"
+                aria-label="Contabilidad y financiación"
+              >
+                <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Landmark className="h-5 w-5 shrink-0 text-[#0D2942]" />
+                    <div>
+                      <h2 className="text-lg font-bold text-[#0D2942]">Contabilidad y financiación</h2>
+                      <p className="text-sm text-gray-500">
+                        Valor en libros para los impuestos, el préstamo y las mejoras de capital
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => open('mileage', v.asset.id)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+                  >
+                    <Gauge className="h-4 w-4" />
+                    Actualizar millaje
+                  </button>
+                </div>
+                <VehicleEconomicsCard
+                  data={v}
+                  embedded={!!v.value}
+                  onAddValuation={() => open('valuation', v.asset.id)}
+                  onAddImprovement={() => open('improvement', v.asset.id)}
+                  onEditLoan={() => open('loan', v.asset.id)}
+                  onUpdateMileage={() => open('mileage', v.asset.id)}
+                />
+              </section>
             </div>
           ))
         )}
       </div>
 
-      {modal === 'valuation' && (
-        <FormModal
-          title="Registrar tasación"
-          hint="El dato que ninguna fórmula puede producir: lo que un dealer o CarMax pagaría de verdad. Sustituye la estimación del modelo."
-          fields={[
-            { name: 'source', label: 'Fuente', placeholder: 'CarMax, KBB, Dealer Chevrolet…', required: true },
-            { name: 'value', label: 'Valor tasado ($)', type: 'number', numberKind: 'amount', required: true },
-            { name: 'mileage', label: 'Millaje en ese momento', type: 'number', numberKind: 'integer', required: true,
-              hint: 'Sin esto no se puede extrapolar cuando la tasación envejezca' },
-            { name: 'date', label: 'Fecha de la tasación', type: 'date' },
-            { name: 'notes', label: 'Notas', type: 'textarea' },
-          ]}
+      {modal === 'valuation' && active && (
+        <ValuationFormModal
+          vehicleName={active.asset.name}
+          purchasePrice={active.asset.purchasePrice}
+          currentMileage={active.asset.currentMileage}
           onCancel={() => setModal(null)}
           onSubmit={(v) =>
-            submit('/api/accounting/vehicle-economics/valuations', 'POST', v, 'Tasación registrada')
+            submit('/api/accounting/vehicle-economics/valuations', 'POST', { ...v }, 'Valor actualizado')
           }
         />
       )}
