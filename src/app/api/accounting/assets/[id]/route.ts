@@ -94,9 +94,63 @@ export async function PUT(
       )
     }
 
+    // Los datos de la compra tambien se pueden corregir: un precio o una fecha
+    // mal tecleados al dar de alta el vehiculo movian todo el calculo y no
+    // habia forma de arreglarlos desde la pantalla.
+    const bad = (error: string) => NextResponse.json({ error }, { status: 400 })
+    const intOrNull = (v: unknown) =>
+      v != null && v !== '' && Number.isFinite(Number(v)) ? Math.round(Number(v)) : null
+
+    let name = existingAsset.name
+    if (data.name !== undefined) {
+      name = String(data.name ?? '').trim()
+      if (!name) return bad('Ponle un nombre al vehículo')
+    }
+    let purchasePrice = existingAsset.purchasePrice
+    if (data.purchasePrice !== undefined) {
+      purchasePrice = Number(data.purchasePrice)
+      if (!Number.isFinite(purchasePrice) || purchasePrice <= 0) {
+        return bad('El precio de compra tiene que ser mayor que cero')
+      }
+    }
+    let purchaseDate = existingAsset.purchaseDate
+    if (data.purchaseDate !== undefined) {
+      purchaseDate = new Date(data.purchaseDate)
+      if (Number.isNaN(purchaseDate.getTime())) return bad('La fecha de compra no es válida')
+      if (purchaseDate.getTime() > Date.now() + 36 * 60 * 60 * 1000) {
+        return bad('La fecha de compra está en el futuro')
+      }
+    }
+    let yearModel = existingAsset.yearModel
+    if (data.yearModel !== undefined) {
+      yearModel = intOrNull(data.yearModel)
+      if (yearModel != null && (yearModel < 1900 || yearModel > new Date().getFullYear() + 1)) {
+        return bad(`${yearModel} no es un año de modelo válido`)
+      }
+    }
+    const salvageValue =
+      data.salvageValue !== undefined ? Number(data.salvageValue) || 0 : existingAsset.salvageValue
+    if (salvageValue < 0 || salvageValue >= purchasePrice) {
+      return bad('El valor residual tiene que estar entre 0 y el precio de compra')
+    }
+    const purchaseMileage =
+      data.purchaseMileage !== undefined ? intOrNull(data.purchaseMileage) : existingAsset.purchaseMileage
+    const lifetime =
+      data.estimatedLifetimeMiles !== undefined
+        ? intOrNull(data.estimatedLifetimeMiles)
+        : existingAsset.estimatedLifetimeMiles
+    if (lifetime != null && lifetime <= 0) return bad('La vida útil en millas tiene que ser mayor que cero')
+
+    const mileageChanged =
+      data.currentMileage !== undefined && Number(data.currentMileage) !== existingAsset.currentMileage
+    const currentMileage = mileageChanged ? Math.round(Number(data.currentMileage)) : existingAsset.currentMileage
+    if (purchaseMileage != null && currentMileage != null && purchaseMileage > currentMileage) {
+      return bad('El odómetro de la compra no puede ser mayor que el de hoy')
+    }
+
     // El odometro alimenta la depreciacion por millas: una lectura con un
     // digito de mas hundiria el valor en libros sin que saltara ningun error.
-    if (data.currentMileage !== undefined) {
+    if (mileageChanged) {
       const mayor = await prisma.vehicleServiceRecord.findFirst({
         where: { assetId: params.id },
         orderBy: { odometer: 'desc' },
@@ -114,32 +168,38 @@ export async function PUT(
       }
     }
 
+    const usefulLife = data.usefulLife !== undefined ? data.usefulLife : existingAsset.usefulLife
+
     // Update the asset
     const updatedAsset = await prisma.asset.update({
       where: { id: params.id },
       data: {
-        name: data.name !== undefined ? data.name : existingAsset.name,
+        name,
         description: data.description !== undefined ? data.description : existingAsset.description,
-        currentMileage: data.currentMileage !== undefined ? data.currentMileage : existingAsset.currentMileage,
-        purchaseMileage: data.purchaseMileage !== undefined ? data.purchaseMileage : existingAsset.purchaseMileage,
-        estimatedLifetimeMiles: data.estimatedLifetimeMiles !== undefined ? data.estimatedLifetimeMiles : existingAsset.estimatedLifetimeMiles,
-        lastMileageUpdate: data.currentMileage !== undefined ? new Date() : existingAsset.lastMileageUpdate,
-        salvageValue: data.salvageValue !== undefined ? data.salvageValue : existingAsset.salvageValue,
-        usefulLife: data.usefulLife !== undefined ? data.usefulLife : existingAsset.usefulLife,
+        purchasePrice,
+        purchaseDate,
+        yearModel,
+        vin:
+          data.vin !== undefined
+            ? String(data.vin ?? '').trim().toUpperCase() || null
+            : existingAsset.vin,
+        currentMileage,
+        purchaseMileage,
+        estimatedLifetimeMiles: lifetime,
+        // Escribir la misma lectura tambien cuenta: confirma que hoy marca eso.
+        lastMileageUpdate:
+          data.currentMileage !== undefined ? new Date() : existingAsset.lastMileageUpdate,
+        salvageValue,
+        usefulLife,
         status: data.status !== undefined ? data.status : existingAsset.status,
         // Recalculate book value based on current depreciation
-        bookValue: calculateBookValue(
-          existingAsset.purchasePrice,
-          existingAsset.purchaseDate,
-          data.usefulLife !== undefined ? data.usefulLife : existingAsset.usefulLife,
-          data.salvageValue !== undefined ? data.salvageValue : existingAsset.salvageValue
-        ),
+        bookValue: calculateBookValue(purchasePrice, purchaseDate, usefulLife, salvageValue),
         accumulatedDepreciation: calculateAccumulatedDepreciation(
-          existingAsset.purchasePrice,
-          existingAsset.purchaseDate,
-          data.usefulLife !== undefined ? data.usefulLife : existingAsset.usefulLife,
-          data.salvageValue !== undefined ? data.salvageValue : existingAsset.salvageValue
-        )
+          purchasePrice,
+          purchaseDate,
+          usefulLife,
+          salvageValue
+        ),
       }
     })
 

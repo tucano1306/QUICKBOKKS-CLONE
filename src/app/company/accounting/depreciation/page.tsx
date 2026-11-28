@@ -1,9 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
-import { AlertCircle, CheckCircle, Car, Gauge, Landmark } from 'lucide-react'
+import { AlertCircle, CheckCircle, Car, Gauge, Landmark, Plus } from 'lucide-react'
 import { useCompany } from '@/contexts/CompanyContext'
 import CompanyTabsLayout from '@/components/layout/company-tabs-layout'
 import {
@@ -16,8 +16,10 @@ import {
   type VehicleValueData,
 } from '@/components/vehicles/vehicle-value-card'
 import { ValuationFormModal } from '@/components/vehicles/valuation-form-modal'
-import { FormModal } from '@/components/vehicles/form-modal'
+import { FormModal, withClearedFields } from '@/components/vehicles/form-modal'
 import { loanFields, loanPayload } from '@/components/vehicles/loan-form'
+import { newVehiclePayload, vehicleFields } from '@/components/vehicles/vehicle-form'
+import { improvementFields } from '@/components/vehicles/improvement-form'
 
 /**
  * Valor del vehiculo.
@@ -31,7 +33,16 @@ import { loanFields, loanPayload } from '@/components/vehicles/loan-form'
  * pantalla no hace aritmetica.
  */
 
-type Modal = 'valuation' | 'improvement' | 'loan' | 'mileage' | null
+type Modal =
+  | 'valuation'
+  | 'valuation-edit'
+  | 'improvement'
+  | 'improvement-edit'
+  | 'loan'
+  | 'mileage'
+  | 'vehicle-new'
+  | 'vehicle-edit'
+  | null
 
 type VehicleRow = VehicleEconomicsData & { value: VehicleValueData | null }
 
@@ -73,6 +84,8 @@ export default function VehicleDetailsPage() {
   const [loading, setLoading] = useState(true)
   const [modal, setModal] = useState<Modal>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
+  /** La tasacion o la mejora que se esta corrigiendo. */
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   const fetchData = useCallback(async () => {
@@ -103,10 +116,26 @@ export default function VehicleDetailsPage() {
     if (activeCompany) fetchData()
   }, [activeCompany, fetchData])
 
-  const open = (m: Modal, assetId: string) => {
+  const open = (m: Modal, assetId: string | null, editing: string | null = null) => {
     setActiveId(assetId)
+    setEditingId(editing)
     setModal(m)
   }
+
+  // Desde "Agregar vehiculo" en Control de millas se llega con ?nuevo=1: el
+  // formulario se abre solo, una vez, y el parametro se quita para que
+  // recargar no lo vuelva a abrir.
+  const autoOpened = useRef(false)
+  useEffect(() => {
+    if (autoOpened.current || loading) return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('nuevo') !== '1') return
+    autoOpened.current = true
+    open('vehicle-new', null)
+    params.delete('nuevo')
+    const qs = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`)
+  }, [loading])
 
   /**
    * Guarda y devuelve el error, si lo hay, para que el formulario lo muestre
@@ -150,21 +179,42 @@ export default function VehicleDetailsPage() {
     if (err) setMessage({ type: 'error', text: err })
   }
 
+  /** Borrar tras confirmar; el error, si lo hay, sale en la pagina. */
+  const confirmDelete = async (question: string, url: string, ok: string) => {
+    if (!window.confirm(question)) return
+    const err = await submit(url, 'DELETE', null, ok)
+    if (err) setMessage({ type: 'error', text: err })
+  }
+
   const active = vehicles.find((v) => v.asset.id === activeId)
+  const editingValuation = active?.value?.history.find((h) => h.id === editingId)
+  const editingImprovement = active?.improvements.find((m) => m.id === editingId)
 
   return (
     <CompanyTabsLayout>
       <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
-        <div className="flex items-center gap-3">
-          <div className="rounded-lg bg-[#2CA01C]/10 p-2.5">
-            <Car className="h-6 w-6 text-[#2CA01C]" />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="rounded-lg bg-[#2CA01C]/10 p-2.5">
+              <Car className="h-6 w-6 text-[#2CA01C]" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold text-[#0D2942] sm:text-3xl">Valor del vehículo</h1>
+              <p className="text-sm text-gray-600">
+                Cuánto vale hoy, cuánto has perdido y cuánto te cuesta tenerlo
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-2xl font-bold text-[#0D2942] sm:text-3xl">Valor del vehículo</h1>
-            <p className="text-sm text-gray-600">
-              Cuánto vale hoy, cuánto has perdido y cuánto te cuesta tenerlo
-            </p>
-          </div>
+          {activeCompany && (
+            <button
+              type="button"
+              onClick={() => open('vehicle-new', null)}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-[#0D2942] shadow-sm transition hover:bg-gray-50"
+            >
+              <Plus className="h-4 w-4" />
+              Agregar vehículo
+            </button>
+          )}
         </div>
 
         {message && (
@@ -224,9 +274,19 @@ export default function VehicleDetailsPage() {
                 </div>
               </>
             ) : (
-              <p className="mt-1 text-sm text-gray-600">
-                Los vehículos se dan de alta como activos de categoría VEHICLE.
-              </p>
+              <>
+                <p className="mt-1 text-sm text-gray-600">
+                  Da de alta el primero con su precio y su fecha de compra.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => open('vehicle-new', null)}
+                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#2CA01C] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#248016]"
+                >
+                  <Plus className="h-4 w-4" />
+                  Agregar vehículo
+                </button>
+              </>
             )}
           </div>
         ) : (
@@ -240,6 +300,8 @@ export default function VehicleDetailsPage() {
                   alerts={mergedAlerts(v)}
                   onUpdateValue={() => open('valuation', v.asset.id)}
                   onDeleteValuation={(id) => deleteValuation(v.asset.id, id)}
+                  onEditValuation={(id) => open('valuation-edit', v.asset.id, id)}
+                  onEditVehicle={() => open('vehicle-edit', v.asset.id)}
                 />
               )}
 
@@ -274,6 +336,7 @@ export default function VehicleDetailsPage() {
                   onAddImprovement={() => open('improvement', v.asset.id)}
                   onEditLoan={() => open('loan', v.asset.id)}
                   onUpdateMileage={() => open('mileage', v.asset.id)}
+                  onEditImprovement={(id) => open('improvement-edit', v.asset.id, id)}
                 />
               </section>
             </div>
@@ -293,25 +356,71 @@ export default function VehicleDetailsPage() {
         />
       )}
 
+      {modal === 'valuation-edit' && active && editingValuation && (
+        <ValuationFormModal
+          vehicleName={active.asset.name}
+          purchasePrice={active.asset.purchasePrice}
+          currentMileage={active.asset.currentMileage}
+          initial={{
+            source: editingValuation.source,
+            value: editingValuation.value,
+            mileage: editingValuation.mileage,
+            date: editingValuation.date,
+            notes: editingValuation.notes ?? undefined,
+          }}
+          onCancel={() => setModal(null)}
+          onDelete={() =>
+            confirmDelete(
+              '¿Borrar esta tasación del historial?',
+              `/api/accounting/vehicle-economics/valuations?id=${editingValuation.id}`,
+              'Tasación borrada'
+            )
+          }
+          onSubmit={(v) =>
+            submit(
+              '/api/accounting/vehicle-economics/valuations',
+              'PUT',
+              { ...v, id: editingValuation.id },
+              'Tasación corregida'
+            )
+          }
+        />
+      )}
+
       {modal === 'improvement' && (
         <FormModal
           title="Registrar mejora de capital"
           hint="Sustituir un componente mayor — un motor, no un cambio de aceite — no es gasto del ejercicio: se capitaliza y alarga la vida útil (IRS §1.263(a)-3)."
-          fields={[
-            { name: 'label', label: 'Descripción', placeholder: 'Motor 5.3L de reemplazo', required: true },
-            { name: 'cost', label: 'Coste total ($)', type: 'number', numberKind: 'amount', required: true },
-            { name: 'addsLifetimeMiles', label: 'Millas de vida útil que añade', type: 'number', numberKind: 'integer',
-              hint: 'Es el parámetro que más mueve el valor en libros; conviene validarlo con tu contador. Déjalo en 0 para registrar el coste sin tocar la vida útil.' },
-            { name: 'mileageAtImprovement', label: 'Odómetro el día de la mejora', type: 'number', numberKind: 'integer',
-              hint: 'Sin este dato hay que asumir el actual, y entonces la mejora se desplaza cada vez que actualizas el odómetro y nunca llega a depreciar.' },
-            { name: 'componentMiles', label: 'Millas que traía la pieza', type: 'number', numberKind: 'integer',
-              hint: 'Un motor de reemplazo con 15.000 millas no es un motor nuevo. Déjalo vacío si la pieza era nueva.' },
-            { name: 'date', label: 'Fecha', type: 'date' },
-            { name: 'notes', label: 'Notas', type: 'textarea' },
-          ]}
+          fields={improvementFields(null)}
           onCancel={() => setModal(null)}
           onSubmit={(v) =>
             submit('/api/accounting/vehicle-economics/improvements', 'POST', v, 'Mejora registrada')
+          }
+        />
+      )}
+
+      {modal === 'improvement-edit' && editingImprovement && (
+        <FormModal
+          title="Corregir mejora"
+          hint="Lo que cambies aquí mueve el valor en libros y, si es el motor, las millas del motor en Control de millas."
+          fields={improvementFields(editingImprovement)}
+          onCancel={() => setModal(null)}
+          danger={{
+            label: 'Borrar esta mejora',
+            onClick: () =>
+              confirmDelete(
+                `¿Borrar «${editingImprovement.label}»? Deja de contar en el valor en libros y en las millas del motor.`,
+                `/api/accounting/vehicle-economics/improvements?id=${editingImprovement.id}`,
+                'Mejora borrada'
+              ),
+          }}
+          onSubmit={(v) =>
+            submit(
+              '/api/accounting/vehicle-economics/improvements',
+              'PUT',
+              { ...withClearedFields(v, improvementFields(editingImprovement)), id: editingImprovement.id },
+              'Mejora corregida'
+            )
           }
         />
       )}
@@ -330,8 +439,50 @@ export default function VehicleDetailsPage() {
             submit(
               '/api/accounting/vehicle-economics/loan',
               'PUT',
-              loanPayload(v, active?.loan ?? null),
+              loanPayload(
+                withClearedFields(v, loanFields(active?.loan ?? null)) as Record<string, string | number>,
+                active?.loan ?? null
+              ),
               'Financiación guardada'
+            )
+          }
+        />
+      )}
+
+      {modal === 'vehicle-new' && activeCompany && (
+        <FormModal
+          title="Agregar vehículo"
+          hint={`Se da de alta en ${activeCompany.name}. Con el precio, la fecha y el odómetro de la compra ya se calcula cuánto vale y cuánto has perdido.`}
+          fields={vehicleFields(null)}
+          submitLabel="Agregar"
+          onCancel={() => setModal(null)}
+          onSubmit={(v) =>
+            submit('/api/accounting/assets', 'POST', newVehiclePayload(v, activeCompany.id), 'Vehículo agregado')
+          }
+        />
+      )}
+
+      {modal === 'vehicle-edit' && active && (
+        <FormModal
+          title="Datos del vehículo"
+          hint="El precio, la fecha y el odómetro de la compra mueven todo el cálculo: corrígelos si se teclearon mal al darlo de alta."
+          fields={vehicleFields(active.asset)}
+          onCancel={() => setModal(null)}
+          danger={{
+            label: 'Borrar este vehículo',
+            onClick: () =>
+              confirmDelete(
+                `¿Borrar ${active.asset.name}? Se borran también sus servicios, tasaciones, mejoras y el préstamo. No se puede deshacer.`,
+                `/api/accounting/assets/${active.asset.id}`,
+                'Vehículo borrado'
+              ),
+          }}
+          onSubmit={(v) =>
+            submit(
+              `/api/accounting/assets/${active.asset.id}`,
+              'PUT',
+              withClearedFields(v, vehicleFields(active.asset)),
+              'Datos del vehículo guardados'
             )
           }
         />

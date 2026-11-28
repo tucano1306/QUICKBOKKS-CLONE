@@ -39,25 +39,37 @@ const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`
 const inputClass =
   'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-base focus:border-[#2CA01C] focus:outline-none focus:ring-1 focus:ring-[#2CA01C] sm:text-sm'
 
+const isListed = (source: string) => SOURCES.some((s) => s.label === source)
+
 export function ValuationFormModal({
   vehicleName,
   purchasePrice,
   currentMileage,
+  initial,
   onCancel,
   onSubmit,
+  onDelete,
 }: Readonly<{
   vehicleName: string
   purchasePrice: number
   currentMileage: number
+  /** Una tasacion ya guardada, para corregirla. Sin ella el formulario es para una nueva. */
+  initial?: ValuationPayload
   onCancel: () => void
   /** Devuelve el error para mostrarlo dentro, o null si se guardo. */
   onSubmit: (payload: ValuationPayload) => Promise<string | null>
+  /** Solo al corregir. Quien la pasa pide la confirmacion. */
+  onDelete?: () => void
 }>) {
-  const [source, setSource] = useState<string>('Kelley Blue Book')
-  const [value, setValue] = useState('')
-  const [mileage, setMileage] = useState(() => formatNumberInput(currentMileage, 'integer'))
-  const [date, setDate] = useState(today)
-  const [notes, setNotes] = useState('')
+  const [source, setSource] = useState<string>(() =>
+    initial ? (isListed(initial.source) ? initial.source : 'Manual') : 'Kelley Blue Book'
+  )
+  const [value, setValue] = useState(() => (initial ? formatNumberInput(initial.value, 'amount') : ''))
+  const [mileage, setMileage] = useState(() =>
+    formatNumberInput(initial ? initial.mileage : currentMileage, 'integer')
+  )
+  const [date, setDate] = useState(() => (initial ? initial.date.slice(0, 10) : today()))
+  const [notes, setNotes] = useState(initial?.notes ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -86,7 +98,12 @@ export function ValuationFormModal({
     setSaving(true)
     setError(null)
     const err = await onSubmit({
-      source: source === 'Manual' ? 'Valor manual' : source,
+      // Una fuente escrita a mano al registrarla ("Oferta del dealer") se
+      // conserva: la ficha "Lo escribo yo" no la renombra.
+      source:
+        source === 'Manual'
+          ? initial && !isListed(initial.source) ? initial.source : 'Valor manual'
+          : source,
       value: amount,
       mileage: reading,
       date,
@@ -110,7 +127,7 @@ export function ValuationFormModal({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 id="valuation-form-title" className="text-lg font-bold text-[#0D2942]">
-              Actualizar valor
+              {initial ? 'Corregir tasación' : 'Actualizar valor'}
             </h3>
             <p className="text-sm text-gray-500">{vehicleName}</p>
           </div>
@@ -259,6 +276,17 @@ export function ValuationFormModal({
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             {error}
           </div>
+        )}
+
+        {onDelete && (
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={saving}
+            className="mt-5 text-sm font-medium text-red-600 hover:text-red-800 hover:underline disabled:opacity-50"
+          >
+            Borrar esta tasación
+          </button>
         )}
 
         <div className="mt-6 flex gap-2">

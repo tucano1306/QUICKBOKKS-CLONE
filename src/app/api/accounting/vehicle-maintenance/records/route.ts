@@ -233,3 +233,127 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: 'Error al guardar el intervalo' }, { status: 500 })
   }
 }
+
+/**
+ * Corregir un servicio ya registrado.
+ *
+ * Mismas reglas que al crearlo, pero el propio servicio no cuenta como
+ * "anterior" ni "siguiente": si no, corregir su lectura chocaria consigo
+ * mismo. Si la lectura nueva va por delante del odometro guardado, lo
+ * adelanta igual que un servicio nuevo.
+ */
+export async function PATCH(request: NextRequest) {
+  try {
+    const session = await getServerSession(authOptions)
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    }
+
+    const body = await request.json()
+    const { id, odometer, date, cost, vendor, oilType, photoUrl, notes, types } = body
+    if (!id || odometer == null) {
+      return NextResponse.json(
+        { error: 'Se requieren el id del servicio y la lectura del odómetro' },
+        { status: 400 }
+      )
+    }
+
+    const row = await prisma.vehicleServiceRecord.findUnique({
+      where: { id },
+      select: { assetId: true, type: true },
+    })
+    if (!row) {
+      return NextResponse.json({ error: 'No encontrado' }, { status: 404 })
+    }
+    const access = await resolveAssetAccess(session.user.id, row.assetId)
+    if (access.status !== 200) {
+      return NextResponse.json(
+        { error: access.status === 404 ? 'No encontrado' : 'No tienes acceso a este activo' },
+        { status: access.status }
+      )
+    }
+
+    const reading = Number(odometer)
+    if (!Number.isFinite(reading) || reading < 0) {
+      return NextResponse.json({ error: 'La lectura del odómetro no es válida' }, { status: 400 })
+    }
+    const serviceType = types == null ? row.type : serializeServiceTypes(types)
+    if (!serviceType) {
+      return NextResponse.json({ error: 'Elige qué servicio se hizo' }, { status: 400 })
+    }
+    const readingDate = date ? new Date(date) : new Date()
+    if (Number.isNaN(readingDate.getTime())) {
+      return NextResponse.json({ error: 'La fecha no es válida' }, { status: 400 })
+    }
+    if (readingDate.getTime() > Date.now() + 36 * 60 * 60 * 1000) {
+      return NextResponse.json({ error: 'La fecha está en el futuro' }, { status: 400 })
+    }
+    const amount = cost != null && cost !== '' ? Number(cost) : null
+    if (amount != null && (!Number.isFinite(amount) || amount < 0)) {
+      return NextResponse.json({ error: 'El costo no es válido' }, { status: 400 })
+    }
+
+    const assetId = row.assetId
+    const [asset0, anterior, siguiente] = await Promise.all([
+      prisma.asset.findUnique({
+        where: { id: assetId },
+        select: { currentMileage: true, lastMileageUpdate: true },
+      }),
+      prisma.vehicleServiceRecord.findFirst({
+        where: { assetId, id: { not: id }, date: { lte: readingDate } },
+        orderBy: { odometer: 'desc' },
+        select: { odometer: true },
+      }),
+      prisma.vehicleServiceRecord.findFirst({
+        where: { assetId, id: { not: id }, date: { gt: readingDate } },
+        orderBy: { odometer: 'asc' },
+        select: { odometer: true, date: true },
+      }),
+    ])
+    const check = checkOdometerReading({
+      reading: Math.round(reading),
+      lastKnown: asset0?.currentMileage ?? null,
+      lastKnownDate: asset0?.lastMileageUpdate ?? null,
+      readingDate,
+      highestServiceOdometer: anterior?.odometer ?? null,
+      nextService: siguiente,
+    })
+    if (!check.ok) {
+      return NextResponse.json({ error: check.reason }, { status: 400 })
+    }
+
+    const record = await prisma.vehicleServiceRecord.update({
+      where: { id },
+      data: {
+        type: serviceType,
+        odometer: Math.round(reading),
+        date: readingDate,
+        cost: amount,
+        vendor: vendor || null,
+        oilType: oilType || null,
+        photoUrl: photoUrl || null,
+        notes: notes || null,
+      },
+    })
+
+    if (asset0 && (asset0.currentMileage ?? 0) < record.odometer) {
+      const stamp =
+        typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+          ? new Date(record.date.getTime() + 12 * 60 * 60 * 1000)
+          : record.date
+      await prisma.asset.update({
+        where: { id: assetId },
+        data: { currentMileage: record.odometer, lastMileageUpdate: stamp },
+      })
+    }
+
+    await runOilChangeAlerts().catch((e) =>
+      console.error('No se pudieron reevaluar los avisos:', e)
+    )
+
+    return NextResponse.json(record)
+  } catch (error) {
+    console.error('Error corrigiendo el servicio:', error)
+    return NextResponse.json({ error: 'Error al guardar el servicio' }, { status: 500 })
+  }
+}

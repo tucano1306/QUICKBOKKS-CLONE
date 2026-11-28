@@ -60,7 +60,15 @@ export interface VehicleEconomics {
   depreciation: DepreciationResult;
   market: MarketValue;
   valuations: MarketValuation[];
-  improvements: Array<CapitalImprovement & { componentMiles: number | null }>;
+  improvements: Array<
+    CapitalImprovement & {
+      id: string;
+      componentMiles: number | null;
+      notes: string | null;
+      /** El odometro tal como se guardo; el de arriba lleva el de hoy si falta. */
+      storedMileageAtImprovement: number | null;
+    }
+  >;
   loan: (LoanStatus & {
     lender: string | null;
     apr: number;
@@ -143,7 +151,10 @@ export async function getVehicleEconomics(
   // Para la pantalla: lo mismo mas los datos informativos que el calculo ignora.
   const improvementsView = improvements.map((imp, i) => ({
     ...imp,
+    id: asset.improvements[i].id,
     componentMiles: asset.improvements[i]?.componentMiles ?? null,
+    notes: asset.improvements[i]?.notes ?? null,
+    storedMileageAtImprovement: asset.improvements[i]?.mileageAtImprovement ?? null,
   }));
 
   const valuations: MarketValuation[] = asset.valuations.map((v) => ({
