@@ -201,6 +201,181 @@ export function loanStatus(
   };
 }
 
+// ------------------------------------------------ el prestamo con el tiempo
+
+/**
+ * `d` movida `k` meses, sin pasarse del ultimo dia del mes: una cuota del 31
+ * vence el 28 (o 29) en febrero, no el 3 de marzo.
+ */
+export function addMonthsUTC(d: Date, k: number): Date {
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth() + k;
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(
+    Date.UTC(y, m, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes())
+  );
+}
+
+/**
+ * Las cuotas que vencen en (from, to].
+ *
+ * `ref` es una fecha de vencimiento cualquiera -- la primera cuota o la ultima
+ * -- y solo fija el dia del mes en que se paga.
+ */
+export function dueDatesBetween(ref: Date, from: Date, to: Date): Date[] {
+  if (to.getTime() <= from.getTime()) return [];
+  // Un mes antes del de `from` siempre cae antes que `from`.
+  let k =
+    (from.getUTCFullYear() - ref.getUTCFullYear()) * 12 +
+    (from.getUTCMonth() - ref.getUTCMonth()) -
+    1;
+  while (addMonthsUTC(ref, k).getTime() <= from.getTime()) k++;
+  const out: Date[] = [];
+  for (let d = addMonthsUTC(ref, k); d.getTime() <= to.getTime(); d = addMonthsUTC(ref, ++k)) {
+    out.push(d);
+  }
+  return out;
+}
+
+/**
+ * El dia en que son ciertos el saldo y los pagos restantes guardados.
+ *
+ * Es el mas reciente de los dos datos fechados del banco -- la cancelacion y
+ * el estado de cuenta --; sin ninguno, el dia en que se guardaron.
+ */
+export function bankDateOf(loan: {
+  payoffDate?: Date | null;
+  statementDate?: Date | null;
+  updatedAt?: Date | null;
+}): Date | null {
+  const dated = [loan.payoffDate, loan.statementDate].filter((d): d is Date => d instanceof Date);
+  if (dated.length === 0) return loan.updatedAt ?? null;
+  return new Date(Math.max(...dated.map((d) => d.getTime())));
+}
+
+export interface LoanProgressInput {
+  termMonths: number;
+  firstPaymentDate?: Date | null;
+  maturityDate?: Date | null;
+  /** Los pagos restantes que dio el banco... */
+  bankRemaining?: number | null;
+  /** ...y el dia en que eran ciertos. */
+  bankDate?: Date | null;
+  purchaseDate: Date;
+}
+
+export interface LoanProgress {
+  /** Los que faltan hoy. */
+  paymentsRemaining: number;
+  /** Los que faltaban el dia del dato del banco. */
+  bankRemaining: number | null;
+  /**
+   * Cuotas vencidas desde el dato del banco, que se dan por pagadas.
+   *
+   * Es la suposicion de la cuenta, y la pantalla la dice: si una no se pago,
+   * se corrige escribiendo los pagos hechos.
+   */
+  dueSince: Date[];
+  basis: 'bank' | 'maturity' | 'term';
+}
+
+/**
+ * Cuantos pagos faltan HOY.
+ *
+ * El numero que da el banco es una foto: los 36 restantes de septiembre siguen
+ * siendo 36 en noviembre si nadie los toca, y la pantalla decia 39 pagos cuando
+ * ya iban 41. Aqui la foto se adelanta una cuota por cada vencimiento que ha
+ * pasado desde entonces.
+ *
+ * El dia de pago sale del vencimiento final mejor que de la primera cuota: si
+ * el banco aplazo alguna, la fecha final ya lo recoge.
+ */
+export function loanProgress(input: LoanProgressInput, asOf: Date): LoanProgress {
+  const ref = input.maturityDate ?? input.firstPaymentDate ?? null;
+
+  if (input.bankRemaining != null && input.bankDate) {
+    const bankRemaining = Math.max(0, Math.min(input.termMonths, Math.round(input.bankRemaining)));
+    const dueSince = dueDatesBetween(ref ?? input.bankDate, input.bankDate, asOf).slice(
+      0,
+      bankRemaining
+    );
+    return {
+      paymentsRemaining: bankRemaining - dueSince.length,
+      bankRemaining,
+      dueSince,
+      basis: 'bank',
+    };
+  }
+
+  if (input.maturityDate) {
+    const left = dueDatesBetween(input.maturityDate, asOf, input.maturityDate).length;
+    return {
+      paymentsRemaining: Math.min(input.termMonths, left),
+      bankRemaining: null,
+      dueSince: [],
+      basis: 'maturity',
+    };
+  }
+
+  const months = (asOf.getTime() - input.purchaseDate.getTime()) / (365.25 * 24 * 3600 * 1000 / 12);
+  return {
+    paymentsRemaining: Math.max(0, input.termMonths - Math.round(months)),
+    bankRemaining: null,
+    dueSince: [],
+    basis: 'term',
+  };
+}
+
+/**
+ * Pagos restantes a guardar para que HOY salgan `paymentsMade` hechos.
+ *
+ * Lo guardado vale a la fecha del dato del banco, no a la de hoy: si se
+ * guardara tal cual, las cuotas vencidas entre esa fecha y hoy se restarian
+ * otra vez.
+ */
+export function bankRemainingFor(
+  paymentsMade: number,
+  input: Omit<LoanProgressInput, 'bankRemaining' | 'purchaseDate'>,
+  asOf: Date
+): number {
+  const remainingToday = Math.max(0, input.termMonths - Math.round(paymentsMade));
+  if (!input.bankDate) return remainingToday;
+  const ref = input.maturityDate ?? input.firstPaymentDate ?? input.bankDate;
+  const since = dueDatesBetween(ref, input.bankDate, asOf).length;
+  return Math.min(input.termMonths, remainingToday + since);
+}
+
+/**
+ * El saldo de capital tras `payments` cuotas mas.
+ *
+ * Interes de un mes sobre el saldo y el resto a capital. El contrato cuenta el
+ * interes por dias, asi que esto es una estimacion de unos pocos dolares; la
+ * pantalla la etiqueta como tal hasta que llegue el siguiente estado de cuenta.
+ */
+export function rollBalanceForward(
+  balance: number,
+  apr: number,
+  payment: number,
+  payments: number
+): number {
+  let b = balance;
+  for (let i = 0; i < payments && b > 0; i++) {
+    b = Math.max(0, b - (payment - (b * apr) / 12));
+  }
+  return b;
+}
+
+/** Lo que pediria el banco hoy: el saldo mas el interes de los dias desde el ultimo pago. */
+export function estimatedPayoff(
+  balance: number,
+  apr: number,
+  lastPayment: Date,
+  asOf: Date
+): number {
+  const days = Math.max(0, Math.floor((asOf.getTime() - lastPayment.getTime()) / 86_400_000));
+  return balance + ((balance * apr) / 365) * days;
+}
+
 /**
  * Lo que cuesta el prestamo ahora mismo, no a lo largo del plazo.
  *
