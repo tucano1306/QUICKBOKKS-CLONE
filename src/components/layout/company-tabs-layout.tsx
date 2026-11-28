@@ -8,36 +8,41 @@ import {
     ArrowLeftRight,
     Bell,
     Building2,
-    Calculator,
+    Car,
+    Check,
     CheckCircle,
     ChevronDown,
+    ChevronLeft,
     ChevronRight,
+    ChevronsUpDown,
     ExternalLink,
     FileCheck,
     FileText,
     HelpCircle,
     Home,
     Info,
+    Landmark,
     LayoutDashboard,
     LineChart,
     Menu,
+    PieChart,
     Plus,
     Receipt,
     Search,
     Server,
     Settings,
     Sparkles,
-    TrendingUp,
     Users,
     Wrench,
-    X,
-    Zap
+    X
 } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CommandPalette, type PaletteAction } from '@/components/layout/command-palette'
+import { cleanLabel } from '@/lib/nav-search'
 
 interface SubMenuItem {
   name: string
@@ -76,7 +81,7 @@ const tabSections: TabSection[] = [
     // URL directa. Solo se han quitado de la navegacion, asi que devolver
     // cualquiera de ellas es anadir de nuevo su linea aqui.
     name: 'Vehiculo detalles',
-    icon: Calculator,
+    icon: Car,
     color: 'green',
     submenus: [
       { name: '🚗 Depreciación de Activos', href: '/company/accounting/depreciation', description: 'Calcular depreciación de vehículos y activos' },
@@ -144,7 +149,7 @@ const tabSections: TabSection[] = [
   {
     id: 'banking',
     name: 'Banca',
-    icon: Building2,
+    icon: Landmark,
     color: 'blue',
     submenus: [
       { name: 'Cuentas Bancarias', href: '/company/banking/accounts', description: 'Gestión de cuentas' },
@@ -158,7 +163,7 @@ const tabSections: TabSection[] = [
   {
     id: 'reports',
     name: 'Reportes',
-    icon: TrendingUp,
+    icon: PieChart,
     color: 'teal',
     submenus: [
       { name: 'Pérdidas y Ganancias', href: '/company/reports/profit-loss', description: 'Estado de resultados' },
@@ -276,8 +281,45 @@ function relativeTime(iso: string): string {
 }
 
 
+/** Iniciales con degradado de marca, o el logo si la empresa tiene uno. */
+function CompanyAvatar({
+  name,
+  logo,
+  className,
+}: Readonly<{ name: string; logo?: string; className?: string }>) {
+  if (logo) {
+    return (
+      <Image
+        src={logo}
+        alt={name}
+        width={40}
+        height={40}
+        className={cn('flex-shrink-0 rounded-xl object-cover', className)}
+      />
+    )
+  }
+  return (
+    <div
+      className={cn(
+        'flex flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#38b628] to-[#0f7a0a] font-bold text-white shadow-sm shadow-green-900/20 ring-1 ring-inset ring-white/20',
+        className
+      )}
+    >
+      {name.slice(0, 2).toUpperCase()}
+    </div>
+  )
+}
+
+const iconButton =
+  'relative inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2CA01C]/40 md:h-10 md:w-10'
+
+const menuPanel =
+  'absolute top-full z-50 mt-2 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-xl shadow-slate-900/10 animate-in fade-in slide-in-from-top-1 duration-150'
+
+const menuHeading = 'px-2.5 pb-1.5 pt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400'
+
 export default function CompanyTabsLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const { activeCompany } = useCompany()
+  const { activeCompany, companies, setActiveCompany } = useCompany()
   const { data: session } = useSession()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -322,18 +364,21 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
   const [activeTab, setActiveTab] = useState<string>(currentTabId)
   const [showSubmenu, setShowSubmenu] = useState<{[key: string]: boolean}>({ [currentTabId]: true })
   const [showCreateMenu, setShowCreateMenu] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [showSearch, setShowSearch] = useState(false)
+  const [showCompanyMenu, setShowCompanyMenu] = useState(false)
+  const [showPalette, setShowPalette] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
   const [showMobileMenu, setShowMobileMenu] = useState(false)
   const [mobileExpandedTab, setMobileExpandedTab] = useState<string | null>(currentTabId)
+  // ⌘K en Mac y Ctrl K en el resto. Se decide al montar: en el servidor no
+  // hay navigator y la primera pintura tiene que coincidir.
+  const [isMac, setIsMac] = useState(false)
 
-  // Quick Create menu items (como QuickBooks + New)
-  const quickCreateItems = [
-    { name: 'Invoice', href: '/company/invoicing/invoices/new', icon: FileText, color: 'text-blue-600' },
-    { name: 'Expense', href: '/company/expenses/new', icon: Receipt, color: 'text-red-600' },
-    { name: 'Vehiculo', href: '/company/accounting/depreciation', icon: Calculator, color: 'text-indigo-600' },
+  // Lo que se puede crear desde "+ Nuevo" (y desde el buscador).
+  const quickCreateItems: PaletteAction[] = [
+    { name: 'Factura', description: 'Cobrar a un cliente', href: '/company/invoicing/invoices/new', icon: FileText, tone: 'bg-blue-50 text-blue-600' },
+    { name: 'Gasto', description: 'Registrar un pago o un recibo', href: '/company/expenses/new', icon: Receipt, tone: 'bg-rose-50 text-rose-600' },
+    { name: 'Vehículo', description: 'Valor, préstamo y millas', href: '/company/accounting/depreciation', icon: Car, tone: 'bg-indigo-50 text-indigo-600' },
   ]
 
   // Avisos reales de /api/notifications. Antes esto era un array vacio fijo:
@@ -377,15 +422,78 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
     if (notif.link) router.push(notif.link)
   }
 
-  // Help menu items
-  const helpItems = [
-    { name: 'Help Center', description: 'Browse help articles', href: '#', icon: HelpCircle },
-    { name: 'Video Tutorials', description: 'Watch how-to videos', href: '#', icon: Activity },
-    { name: 'Keyboard Shortcuts', description: 'Work faster with shortcuts', href: '#', icon: Zap },
-    { name: 'Contact Support', description: 'Get help from our team', href: '#', icon: Users },
-    { name: 'What\'s New', description: 'See latest features', href: '#', icon: Sparkles },
+  const shortcut = isMac ? '⌘K' : 'Ctrl+K'
+
+  // Menu de ayuda. La primera entrada abre el buscador: es el atajo que mas
+  // tiempo ahorra y no se descubre solo.
+  const helpItems: { name: string; description: string; icon: typeof HelpCircle; onClick?: () => void }[] = [
+    { name: 'Buscar cualquier pantalla', description: `Pulsa ${shortcut} desde donde estés`, icon: Search, onClick: () => setShowPalette(true) },
+    { name: 'Centro de ayuda', description: 'Artículos y guías', icon: HelpCircle },
+    { name: 'Video tutoriales', description: 'Aprende paso a paso', icon: Activity },
+    { name: 'Contactar soporte', description: 'Habla con el equipo', icon: Users },
+    { name: 'Novedades', description: 'Lo último que se ha añadido', icon: Sparkles },
   ]
 
+  const closeMenus = () => {
+    setShowCreateMenu(false)
+    setShowCompanyMenu(false)
+    setShowHelp(false)
+    setShowNotifications(false)
+  }
+
+  useEffect(() => {
+    setIsMac(/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent))
+  }, [])
+
+  // Ctrl+K / ⌘K abre el buscador desde cualquier pantalla; Esc cierra los menus.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setShowPalette((v) => !v)
+      } else if (e.key === 'Escape') {
+        setShowCreateMenu(false)
+        setShowCompanyMenu(false)
+        setShowHelp(false)
+        setShowNotifications(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Barra de secciones: once pestañas no caben en todas las pantallas. Si
+  // sobran, los bordes se difuminan y aparecen flechas, y la pestaña activa se
+  // centra para que nunca quede escondida.
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const [tabEdges, setTabEdges] = useState({ left: false, right: false })
+
+  const updateTabEdges = useCallback(() => {
+    const el = tabsRef.current
+    if (!el) return
+    const left = el.scrollLeft > 4
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4
+    setTabEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+  }, [])
+
+  useEffect(() => {
+    const el = tabsRef.current
+    if (!el) return
+    const activeEl = el.querySelector<HTMLElement>('[data-active="true"]')
+    if (activeEl) {
+      const hidden =
+        activeEl.offsetLeft < el.scrollLeft ||
+        activeEl.offsetLeft + activeEl.offsetWidth > el.scrollLeft + el.clientWidth
+      if (hidden) el.scrollLeft = activeEl.offsetLeft - (el.clientWidth - activeEl.offsetWidth) / 2
+    }
+    updateTabEdges()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(updateTabEdges)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [activeCompany, currentTabId, updateTabEdges])
+
+  const scrollTabs = (dir: 1 | -1) => tabsRef.current?.scrollBy({ left: dir * 280, behavior: 'smooth' })
 
   const activeSection = filteredTabSections.find(tab => tab.id === activeTab) || currentTab || filteredTabSections[0]
 
@@ -452,64 +560,77 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
     )
   }
 
+  const unread = notifications.filter((n) => !n.read).length
+
   return (
     <div className="min-h-screen bg-[#F4F5F8]">
+      {showPalette && (
+        <CommandPalette
+          sections={filteredTabSections}
+          actions={quickCreateItems}
+          onClose={() => setShowPalette(false)}
+        />
+      )}
+
       {/* Mobile Menu Overlay */}
       {showMobileMenu && (
         <div className="fixed inset-0 z-50 lg:hidden">
           {/* Backdrop */}
           <div
-            className="fixed inset-0 bg-black/50"
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-150"
             onClick={() => setShowMobileMenu(false)}
             aria-hidden="true"
           />
 
           {/* Sidebar */}
-          <div className="fixed inset-y-0 left-0 w-[85%] max-w-sm bg-white shadow-xl flex flex-col">
+          <div className="fixed inset-y-0 left-0 flex w-[85%] max-w-sm flex-col bg-white shadow-2xl animate-in slide-in-from-left duration-200">
             {/* Header */}
-            <div className="flex items-center justify-between p-4 border-b border-gray-200 bg-[#0D2942] flex-shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                {activeCompany.logo ? (
-                  <Image
-                    src={activeCompany.logo}
-                    alt={activeCompany.name}
-                    width={40}
-                    height={40}
-                    className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
-                  />
-                ) : (
-                  <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-[#2CA01C] to-[#108000] flex items-center justify-center text-white font-bold text-sm flex-shrink-0">
-                    {activeCompany.name.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
+            <div className="flex flex-shrink-0 items-center justify-between border-b border-slate-200/80 p-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <CompanyAvatar name={activeCompany.name} logo={activeCompany.logo} className="h-10 w-10 text-sm" />
                 <div className="min-w-0">
-                  <h3 className="text-white font-bold text-sm truncate">{activeCompany.name}</h3>
-                  <p className="text-white/60 text-xs">Menu</p>
+                  <p className="text-[10px] font-semibold uppercase leading-none tracking-wider text-slate-400">Empresa</p>
+                  <h3 className="mt-1 truncate text-sm font-bold text-slate-900">{activeCompany.name}</h3>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setShowMobileMenu(false)}
-                className="p-2 text-white/80 hover:text-white hover:bg-white/10 rounded-lg transition-colors flex-shrink-0"
+                className={iconButton}
+                aria-label="Cerrar el menú"
               >
-                <X className="w-6 h-6" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            {/* Quick Actions */}
-            <div className="p-2 border-b border-gray-200 bg-gray-50 flex-shrink-0">
-              <p className="text-xs font-semibold text-gray-500 uppercase mb-2 px-2">Acciones Rápidas</p>
-              <div className="grid grid-cols-3 gap-1.5">
-                {quickCreateItems.slice(0, 3).map((item) => (
+            {/* Buscador y acciones rapidas */}
+            <div className="flex-shrink-0 space-y-3 border-b border-slate-200/80 bg-slate-50/70 p-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileMenu(false)
+                  setShowPalette(true)
+                }}
+                className="flex h-10 w-full items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-400"
+              >
+                <Search className="h-4 w-4" />
+                Buscar pantallas y acciones…
+              </button>
+              <div className="grid grid-cols-3 gap-2">
+                {quickCreateItems.map((item) => (
                   <button
-                    key={item.name}
+                    key={item.href}
+                    type="button"
                     onClick={() => {
                       router.push(item.href)
                       setShowMobileMenu(false)
                     }}
-                    className="flex flex-col items-center gap-0.5 p-2 bg-white rounded-lg border border-gray-200 hover:border-[#2CA01C] hover:shadow-sm transition-all"
+                    className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-2.5 transition hover:border-[#2CA01C]/40 hover:shadow-sm"
                   >
-                    <item.icon className={cn('w-4 h-4', item.color)} />
-                    <span className="text-[10px] font-medium text-gray-700 text-center leading-tight">{item.name}</span>
+                    <span className={cn('flex h-8 w-8 items-center justify-center rounded-lg', item.tone)}>
+                      <item.icon className="h-4 w-4" />
+                    </span>
+                    <span className="text-[11px] font-medium leading-tight text-slate-700">{item.name}</span>
                   </button>
                 ))}
               </div>
@@ -523,29 +644,29 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
                 const isActiveTab = currentTab.id === tab.id
 
                 return (
-                  <div key={tab.id} className="mb-1">
+                  <div key={tab.id} className="mb-0.5">
                     <button
+                      type="button"
                       onClick={() => setMobileExpandedTab(isExpanded ? null : tab.id)}
+                      aria-expanded={isExpanded}
                       className={cn(
-                        'w-full flex items-center justify-between p-3 rounded-lg transition-all',
-                        isActiveTab
-                          ? 'bg-green-50 text-[#2CA01C]'
-                          : 'text-gray-700 hover:bg-gray-100'
+                        'flex w-full items-center justify-between rounded-xl p-3 transition-colors',
+                        isActiveTab ? 'bg-[#2CA01C]/[0.07] text-slate-900' : 'text-slate-700 hover:bg-slate-100'
                       )}
                     >
                       <div className="flex items-center gap-3">
-                        <Icon className={cn('w-5 h-5', isActiveTab ? 'text-[#2CA01C]' : 'text-gray-500')} />
-                        <span className="font-medium text-sm">{tab.name}</span>
+                        <Icon className={cn('h-5 w-5', isActiveTab ? 'text-[#2CA01C]' : 'text-slate-400')} />
+                        <span className="text-sm font-medium">{tab.name}</span>
                       </div>
                       <ChevronRight className={cn(
-                        'w-4 h-4 text-gray-400 transition-transform',
+                        'h-4 w-4 text-slate-400 transition-transform',
                         isExpanded && 'rotate-90'
                       )} />
                     </button>
 
                     {/* Submenus */}
                     {isExpanded && (
-                      <div className="ml-4 mt-1 space-y-0.5 border-l-2 border-gray-200 pl-4">
+                      <div className="ml-5 mt-1 space-y-0.5 border-l border-slate-200 pl-3">
                         {tab.submenus.map((submenu) => {
                           const isCurrentPage = currentUrl === submenu.href || pathname === submenu.href
                           return (
@@ -553,14 +674,15 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
                               key={submenu.href}
                               href={submenu.href}
                               onClick={() => setShowMobileMenu(false)}
+                              aria-current={isCurrentPage ? 'page' : undefined}
                               className={cn(
-                                'block py-2.5 px-3 rounded-lg text-sm transition-all',
+                                'block rounded-lg px-3 py-2.5 text-sm transition-colors',
                                 isCurrentPage
-                                  ? 'bg-[#2CA01C] text-white font-medium'
-                                  : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                                  ? 'bg-[#2CA01C] font-medium text-white'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                               )}
                             >
-                              {submenu.name}
+                              {cleanLabel(submenu.name)}
                             </Link>
                           )
                         })}
@@ -572,27 +694,29 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
             </nav>
 
             {/* Bottom Actions - Fixed */}
-            <div className="flex-shrink-0 p-2 bg-white border-t border-gray-200">
-              <div className="flex gap-1.5">
+            <div className="flex-shrink-0 border-t border-slate-200/80 bg-white p-3">
+              <div className="flex gap-2">
                 <button
+                  type="button"
                   onClick={() => {
                     router.push('/company/settings/company')
                     setShowMobileMenu(false)
                   }}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2 px-2 bg-gray-100 text-gray-700 rounded-lg font-medium text-xs hover:bg-gray-200 transition-colors"
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 px-2 py-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
                 >
-                  <Settings className="w-4 h-4 flex-shrink-0" />
-                  <span className="truncate">Settings</span>
+                  <Settings className="h-4 w-4 flex-shrink-0" />
+                  <span className="truncate">Configuración</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     router.push('/dashboard')
                     setShowMobileMenu(false)
                   }}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2 px-2 bg-[#0D2942] text-white rounded-lg font-medium text-xs hover:bg-[#1a3a5c] transition-colors"
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0D2942] px-2 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#16395b]"
                 >
-                  <Home className="w-4 h-4 flex-shrink-0" />
-                  <span className="truncate">Main Menu</span>
+                  <Home className="h-4 w-4 flex-shrink-0" />
+                  <span className="truncate">Menú principal</span>
                 </button>
               </div>
             </div>
@@ -600,95 +724,178 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
         </div>
       )}
 
-      {/* Barra superior estilo QuickBooks */}
-      <div className="bg-white border-b border-gray-200 shadow-sm">
-        <div className="max-w-full px-3 md:px-4 py-2 md:py-3">
-          <div className="flex items-center justify-between gap-2 md:gap-4">
-            {/* Mobile: Back Button + Menu Button */}
-            <div className="flex items-center lg:hidden">
-              <button
-                onClick={() => setShowMobileMenu(true)}
-                className="p-2 -ml-1 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <Menu className="w-6 h-6" />
-              </button>
-            </div>
+      {/* Cabecera: empresa, buscador, acciones y secciones */}
+      <header className="relative z-30 border-b border-slate-200/80 bg-white">
+        <div className="flex h-14 items-center gap-2 px-3 md:h-16 md:gap-4 md:px-6">
+          {/* Izquierda: menu movil, migas o empresa */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 md:gap-3">
+            <button
+              type="button"
+              onClick={() => setShowMobileMenu(true)}
+              className={cn(iconButton, '-ml-1 lg:hidden')}
+              aria-label="Abrir el menú"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
 
-            {/* Mobile Breadcrumbs - Clickeable */}
+            {/* Migas en movil: seccion > pagina */}
             {currentBreadcrumb && (
-              <div className="flex items-center gap-1 lg:hidden min-w-0 flex-1 overflow-hidden">
+              <div className="flex min-w-0 flex-1 items-center gap-1 lg:hidden">
                 <button
-                  onClick={() => {
-                    // Ir al primer item de la sección
-                    router.push(currentBreadcrumb.tab.submenus[0].href)
-                  }}
-                  className="flex items-center gap-1 text-sm font-medium text-[#2CA01C] hover:text-[#108000] active:scale-95 transition-all flex-shrink-0"
+                  type="button"
+                  onClick={() => router.push(currentBreadcrumb.tab.submenus[0].href)}
+                  className="flex flex-shrink-0 items-center gap-1.5 rounded-lg px-1 py-1 text-sm font-semibold text-[#2CA01C] transition active:scale-95"
                 >
-                  <currentBreadcrumb.tab.icon className="w-4 h-4" />
-                  <span>{currentBreadcrumb.tab.name}</span>
+                  <currentBreadcrumb.tab.icon className="h-4 w-4" />
+                  <span className="hidden min-[420px]:inline">{currentBreadcrumb.tab.name}</span>
                 </button>
-                <ChevronRight className="w-3 h-3 text-gray-400 flex-shrink-0" />
-                <span className="text-sm text-gray-700 truncate">
-                  {currentBreadcrumb.submenu.name.replace(/^(?:\p{Extended_Pictographic}|\uFE0F|\u200D)+\s*/u, '')}
+                <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 text-slate-300" />
+                <span className="truncate text-sm font-medium text-slate-800">
+                  {cleanLabel(currentBreadcrumb.submenu.name)}
                 </span>
               </div>
             )}
 
-            {/* Left: Company info - Hidden on mobile when breadcrumbs shown */}
-            <div className={cn(
-              "flex items-center gap-2 md:gap-3 min-w-0 flex-1",
-              currentBreadcrumb && "hidden lg:flex"
-            )}>
-              {activeCompany.logo ? (
-                <Image
-                  src={activeCompany.logo}
-                  alt={activeCompany.name}
-                  width={40}
-                  height={40}
-                  className="w-8 h-8 md:w-10 md:h-10 rounded-lg object-cover shadow-sm flex-shrink-0"
-                />
-              ) : (
-                <div className="w-8 h-8 md:w-10 md:h-10 rounded-lg bg-gradient-to-br from-[#2CA01C] to-[#108000] flex items-center justify-center text-white font-bold text-xs md:text-sm shadow-lg flex-shrink-0">
-                  {activeCompany.name.slice(0, 2).toUpperCase()}
-                </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <h2 className="text-sm md:text-lg font-bold text-[#0D2942] truncate">
-                  {activeCompany.name}
-                </h2>
-              </div>
-            </div>
-
-            {/* Center: + New Button (QuickBooks style) - Hidden on mobile */}
-            <div className="relative hidden sm:block">
+            {/* Selector de empresa */}
+            <div className={cn('relative min-w-0', currentBreadcrumb && 'hidden lg:block')}>
               <button
-                onClick={() => setShowCreateMenu(!showCreateMenu)}
-                className="flex items-center gap-2 px-3 md:px-5 py-2 md:py-2.5 bg-[#2CA01C] hover:bg-[#108000] text-white rounded-full font-semibold shadow-lg hover:shadow-xl transition-all duration-200 active:scale-[0.98] text-sm md:text-base"
+                type="button"
+                onClick={() => {
+                  const next = !showCompanyMenu
+                  closeMenus()
+                  setShowCompanyMenu(next)
+                }}
+                aria-haspopup="menu"
+                aria-expanded={showCompanyMenu}
+                title="Cambiar de empresa"
+                className="group flex min-w-0 items-center gap-2.5 rounded-xl py-1 pl-1 pr-2 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2CA01C]/40 md:gap-3 md:pr-2.5"
               >
-                <Plus className="w-4 h-4 md:w-5 md:h-5" />
-                <span className="hidden md:inline">New</span>
-                <ChevronDown className={cn('w-3 h-3 md:w-4 md:h-4 transition-transform', showCreateMenu && 'rotate-180')} />
+                <CompanyAvatar
+                  name={activeCompany.name}
+                  logo={activeCompany.logo}
+                  className="h-8 w-8 text-xs md:h-9 md:w-9 md:text-sm"
+                />
+                <span className="min-w-0 text-left">
+                  <span className="block text-[10px] font-semibold uppercase leading-none tracking-wider text-slate-400">
+                    Empresa
+                  </span>
+                  <span className="mt-1 block truncate text-sm font-semibold leading-tight text-slate-900 md:text-[15px]">
+                    {activeCompany.name}
+                  </span>
+                </span>
+                <ChevronsUpDown className="h-4 w-4 flex-shrink-0 text-slate-400 transition-colors group-hover:text-slate-600" />
               </button>
 
-              {/* Quick Create Dropdown */}
+              {showCompanyMenu && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setShowCompanyMenu(false)} aria-hidden="true" />
+                  <div role="menu" className={cn(menuPanel, 'left-0 w-72')}>
+                    <p className={menuHeading}>Cambiar de empresa</p>
+                    {companies.map((company) => {
+                      const isCurrent = company.id === activeCompany.id
+                      return (
+                        <button
+                          key={company.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isCurrent}
+                          onClick={() => {
+                            if (!isCurrent) setActiveCompany(company)
+                            setShowCompanyMenu(false)
+                          }}
+                          className={cn(
+                            'flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors',
+                            isCurrent ? 'bg-slate-50' : 'hover:bg-slate-50'
+                          )}
+                        >
+                          <CompanyAvatar name={company.name} logo={company.logo} className="h-8 w-8 text-xs" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-slate-900">{company.name}</span>
+                            {company.legalName && company.legalName !== company.name && (
+                              <span className="block truncate text-xs text-slate-500">{company.legalName}</span>
+                            )}
+                          </span>
+                          {isCurrent && <Check className="h-4 w-4 flex-shrink-0 text-[#2CA01C]" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Centro: buscador */}
+          <button
+            type="button"
+            onClick={() => {
+              closeMenus()
+              setShowPalette(true)
+            }}
+            className="hidden h-10 w-full max-w-xs items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-400 transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2CA01C]/40 md:flex xl:max-w-sm 2xl:max-w-md"
+          >
+            <Search className="h-4 w-4 flex-shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-left">Buscar pantallas y acciones…</span>
+            <kbd className="hidden flex-shrink-0 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-slate-500 shadow-sm lg:inline">
+              {isMac ? '⌘ K' : 'Ctrl K'}
+            </kbd>
+          </button>
+
+          {/* Derecha: acciones */}
+          {/* nowrap: sin el, "Menú principal" cuenta como dos lineas al medir el
+              minimo del grupo y los botones se salen por la izquierda. */}
+          <div className="flex flex-shrink-0 items-center justify-end gap-1 whitespace-nowrap md:flex-1 md:gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowPalette(true)}
+              className={cn(iconButton, 'md:hidden')}
+              aria-label="Buscar"
+            >
+              <Search className="h-5 w-5" />
+            </button>
+
+            {/* + Nuevo */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showCreateMenu
+                  closeMenus()
+                  setShowCreateMenu(next)
+                }}
+                aria-haspopup="menu"
+                aria-expanded={showCreateMenu}
+                aria-label="Crear nuevo"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#2CA01C] px-2.5 text-sm font-semibold text-white shadow-sm shadow-[#2CA01C]/30 transition hover:bg-[#25901a] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2CA01C] focus-visible:ring-offset-2 sm:px-3.5 md:h-10"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.5} />
+                <span className="hidden sm:inline">Nuevo</span>
+                <ChevronDown className={cn('hidden h-3.5 w-3.5 opacity-80 transition-transform sm:block', showCreateMenu && 'rotate-180')} />
+              </button>
+
               {showCreateMenu && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setShowCreateMenu(false)} aria-hidden="true" />
-                  <div className="absolute top-full left-0 mt-2 w-64 bg-white rounded-xl shadow-2xl border border-gray-200 py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
-                    <div className="px-4 py-2 border-b border-gray-100">
-                      <p className="text-xs font-semibold text-gray-500 uppercase">Create New</p>
-                    </div>
+                  <div role="menu" className={cn(menuPanel, 'right-0 w-72')}>
+                    <p className={menuHeading}>Crear</p>
                     {quickCreateItems.map((item) => (
                       <button
-                        key={item.name}
+                        key={item.href}
+                        type="button"
+                        role="menuitem"
                         onClick={() => {
-                          router.push(item.href)
                           setShowCreateMenu(false)
+                          router.push(item.href)
                         }}
-                        className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 transition-colors"
+                        className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-slate-50"
                       >
-                        <item.icon className={cn('w-5 h-5', item.color)} />
-                        <span className="text-sm font-medium text-gray-700">{item.name}</span>
+                        <span className={cn('flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg', item.tone)}>
+                          <item.icon className="h-[18px] w-[18px]" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-slate-900">{item.name}</span>
+                          <span className="block truncate text-xs text-slate-500">{item.description}</span>
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -696,207 +903,207 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
               )}
             </div>
 
-            {/* Right: Search, Help, Notifications, Settings, Main Menu */}
-            <div className="flex items-center gap-1 md:gap-2">
-              {/* Search Bar - Hidden on mobile */}
-              <div className="relative hidden md:block">
-                {showSearch ? (
-                  <div className="flex items-center gap-2">
-                    <div className="relative">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                      <input
-                        type="text"
-                        placeholder="Search transactions, reports..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-64 pl-10 pr-4 py-2 border border-gray-300 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-[#2CA01C] focus:border-transparent"
-                        autoFocus
-                      />
+            <div className="mx-1 hidden h-6 w-px bg-slate-200 sm:block" />
+
+            {/* Ayuda */}
+            <div className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showHelp
+                  closeMenus()
+                  setShowHelp(next)
+                }}
+                aria-haspopup="menu"
+                aria-expanded={showHelp}
+                className={cn(iconButton, showHelp && 'bg-slate-100 text-slate-900')}
+                title="Ayuda"
+              >
+                <HelpCircle className="h-5 w-5" />
+              </button>
+
+              {showHelp && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setShowHelp(false)} aria-hidden="true" />
+                  <div role="menu" className={cn(menuPanel, 'right-0 w-80')}>
+                    <div className="px-2.5 pb-2 pt-2">
+                      <p className="text-sm font-semibold text-slate-900">Ayuda</p>
+                      <p className="text-xs text-slate-500">Cómo sacarle partido a COMPUTOPLUS</p>
                     </div>
-                    <button
-                      onClick={() => { setShowSearch(false); setSearchQuery('') }}
-                      className="p-2 hover:bg-gray-100 rounded-full transition-colors"
-                    >
-                      <X className="w-4 h-4 text-gray-500" />
-                    </button>
+                    {helpItems.map((item) => (
+                      <button
+                        key={item.name}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowHelp(false)
+                          item.onClick?.()
+                        }}
+                        className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-slate-50"
+                      >
+                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+                          <item.icon className="h-4 w-4" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-slate-900">{item.name}</span>
+                          <span className="block text-xs text-slate-500">{item.description}</span>
+                        </span>
+                      </button>
+                    ))}
+                    <div className="mt-1 border-t border-slate-100 px-2.5 pb-1.5 pt-2.5">
+                      <a
+                        href="https://quickbooks.intuit.com/learn-support/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-2 text-xs font-medium text-[#0077C5] hover:underline"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Comunidad de QuickBooks
+                      </a>
+                    </div>
                   </div>
-                ) : (
-                  <button
-                    onClick={() => setShowSearch(true)}
-                    className="p-2.5 hover:bg-gray-100 rounded-full transition-colors"
-                    title="Search"
-                  >
-                    <Search className="w-5 h-5 text-gray-600" />
-                  </button>
-                )}
-              </div>
-
-              {/* Help - Hidden on small mobile */}
-              <div className="relative hidden sm:block">
-                <button
-                  onClick={() => { setShowHelp(!showHelp); setShowNotifications(false) }}
-                  className={cn(
-                    "p-2.5 rounded-full transition-colors",
-                    showHelp ? "bg-gray-200" : "hover:bg-gray-100"
-                  )}
-                  title="Help"
-                >
-                  <HelpCircle className="w-5 h-5 text-gray-600" />
-                </button>
-
-                {/* Help Dropdown */}
-                {showHelp && (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setShowHelp(false)} aria-hidden="true" />
-                    <div className="absolute top-full right-0 mt-2 w-72 bg-white rounded-xl shadow-2xl border border-gray-200 py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
-                      <div className="px-4 py-3 border-b border-gray-100">
-                        <p className="text-sm font-bold text-[#0D2942]">Help & Support</p>
-                        <p className="text-xs text-gray-500">Get help using COMPUTOPLUS</p>
-                      </div>
-                      {helpItems.map((item) => (
-                        <button
-                          key={item.name}
-                          onClick={() => setShowHelp(false)}
-                          className="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 transition-colors text-left"
-                        >
-                          <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center">
-                            <item.icon className="w-4 h-4 text-[#0077C5]" />
-                          </div>
-                          <div>
-                            <p className="text-sm font-medium text-gray-800">{item.name}</p>
-                            <p className="text-xs text-gray-500">{item.description}</p>
-                          </div>
-                        </button>
-                      ))}
-                      <div className="border-t border-gray-100 mt-2 pt-2 px-4 pb-2">
-                        <a
-                          href="https://quickbooks.intuit.com/learn-support/"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center gap-2 text-sm text-[#0077C5] hover:underline"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                          Visit QuickBooks Community
-                        </a>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {/* Notifications - Hidden on small mobile */}
-              <div className="relative hidden sm:block">
-                <button
-                  onClick={() => { setShowNotifications(!showNotifications); setShowHelp(false) }}
-                  className={cn(
-                    "p-2.5 rounded-full transition-colors relative",
-                    showNotifications ? "bg-gray-200" : "hover:bg-gray-100"
-                  )}
-                  title="Avisos"
-                >
-                  <Bell className="w-5 h-5 text-gray-600" />
-                  {notifications.some(n => !n.read) && (
-                    <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full"></span>
-                  )}
-                </button>
-
-                {/* Notifications Dropdown */}
-                {showNotifications && (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setShowNotifications(false)} aria-hidden="true" />
-                    <div className="absolute top-full right-0 mt-2 w-80 bg-white rounded-xl shadow-2xl border border-gray-200 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
-                      <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
-                        <div>
-                          <p className="text-sm font-bold text-[#0D2942]">Avisos</p>
-                          <p className="text-xs text-gray-500">{notifications.filter(n => !n.read).length} sin leer</p>
-                        </div>
-                      </div>
-                      <div className="max-h-80 overflow-y-auto">
-                        {notifications.length > 0 ? (
-                          notifications.map((notif) => (
-                            <button
-                              key={notif.id}
-                              onClick={() => openNotification(notif)}
-                              className={cn(
-                                "w-full flex items-start gap-3 px-4 py-3 hover:bg-gray-50 transition-colors text-left border-b border-gray-50",
-                                !notif.read && "bg-blue-50/50"
-                              )}
-                            >
-                              <div className={cn(
-                                "w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5",
-                                notif.type === 'warning' && "bg-amber-100",
-                                notif.type === 'success' && "bg-green-100",
-                                notif.type === 'info' && "bg-blue-100"
-                              )}>
-                                {notif.type === 'warning' && <AlertTriangle className="w-4 h-4 text-amber-600" />}
-                                {notif.type === 'success' && <CheckCircle className="w-4 h-4 text-green-600" />}
-                                {notif.type === 'info' && <Info className="w-4 h-4 text-blue-600" />}
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <p className={cn(
-                                  "text-sm text-gray-800 truncate",
-                                  !notif.read && "font-medium"
-                                )}>{notif.title}</p>
-                                <p className="text-xs text-gray-500 truncate">{notif.description}</p>
-                                <p className="text-xs text-gray-400 mt-1">{notif.time}</p>
-                              </div>
-                              {!notif.read && (
-                                <div className="w-2 h-2 bg-[#0077C5] rounded-full mt-2"></div>
-                              )}
-                            </button>
-                          ))
-                        ) : (
-                          <div className="py-8 text-center">
-                            <Bell className="w-10 h-10 mx-auto text-gray-300 mb-2" />
-                            <p className="text-sm text-gray-500">No hay avisos</p>
-                            <p className="text-xs text-gray-400 mt-1">Todo al día</p>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-
-
-              {/* Settings - Hidden on small mobile */}
-              <button
-                onClick={() => router.push('/company/settings/company')}
-                className="p-2.5 hover:bg-gray-100 rounded-full transition-colors hidden sm:block"
-                title="Settings"
-              >
-                <Settings className="w-5 h-5 text-gray-600" />
-              </button>
-
-              {/* Divider - Hidden on mobile */}
-              <div className="w-px h-8 bg-gray-200 mx-1 hidden md:block"></div>
-
-              {/* Main Menu Button */}
-              <button
-                onClick={() => router.push('/dashboard')}
-                className="flex items-center gap-2 px-3 md:px-4 py-1.5 md:py-2 bg-[#0D2942] hover:bg-[#1a3a5c] text-white rounded-lg transition-all duration-200 font-medium text-xs md:text-sm"
-              >
-                <Home className="w-4 h-4" />
-                <span className="hidden sm:inline">Main Menu</span>
-              </button>
-
-              {/* Mobile + New Button - Only visible on mobile */}
-              <button
-                onClick={() => setShowCreateMenu(!showCreateMenu)}
-                className="sm:hidden flex items-center justify-center p-2 bg-[#2CA01C] hover:bg-[#108000] text-white rounded-lg transition-all duration-200 active:scale-[0.98]"
-                title="Create New"
-              >
-                <Plus className="w-5 h-5" />
-              </button>
+                </>
+              )}
             </div>
+
+            {/* Avisos */}
+            <div className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showNotifications
+                  closeMenus()
+                  setShowNotifications(next)
+                }}
+                aria-haspopup="menu"
+                aria-expanded={showNotifications}
+                className={cn(iconButton, showNotifications && 'bg-slate-100 text-slate-900')}
+                title={unread > 0 ? `Avisos (${unread} sin leer)` : 'Avisos'}
+              >
+                <Bell className="h-5 w-5" />
+                {unread > 0 && (
+                  <span className="absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
+                    {unread > 9 ? '9+' : unread}
+                  </span>
+                )}
+              </button>
+
+              {showNotifications && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setShowNotifications(false)} aria-hidden="true" />
+                  <div className={cn(menuPanel, 'right-0 w-80 p-0')}>
+                    <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                      <p className="text-sm font-semibold text-slate-900">Avisos</p>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                        {unread} sin leer
+                      </span>
+                    </div>
+                    <div className="max-h-80 overflow-y-auto p-1.5">
+                      {notifications.length > 0 ? (
+                        notifications.map((notif) => (
+                          <button
+                            key={notif.id}
+                            type="button"
+                            onClick={() => openNotification(notif)}
+                            className={cn(
+                              'flex w-full items-start gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-slate-50',
+                              !notif.read && 'bg-blue-50/50'
+                            )}
+                          >
+                            <div className={cn(
+                              'mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg',
+                              notif.type === 'warning' && 'bg-amber-100',
+                              notif.type === 'success' && 'bg-green-100',
+                              notif.type === 'info' && 'bg-blue-100'
+                            )}>
+                              {notif.type === 'warning' && <AlertTriangle className="h-4 w-4 text-amber-600" />}
+                              {notif.type === 'success' && <CheckCircle className="h-4 w-4 text-green-600" />}
+                              {notif.type === 'info' && <Info className="h-4 w-4 text-blue-600" />}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className={cn(
+                                'truncate text-sm text-slate-800',
+                                !notif.read && 'font-medium'
+                              )}>{notif.title}</p>
+                              <p className="truncate text-xs text-slate-500">{notif.description}</p>
+                              <p className="mt-1 text-xs text-slate-400">{notif.time}</p>
+                            </div>
+                            {!notif.read && (
+                              <div className="mt-2 h-2 w-2 rounded-full bg-[#0077C5]"></div>
+                            )}
+                          </button>
+                        ))
+                      ) : (
+                        <div className="py-10 text-center">
+                          <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100">
+                            <Bell className="h-6 w-6 text-slate-400" />
+                          </span>
+                          <p className="text-sm font-medium text-slate-700">No hay avisos</p>
+                          <p className="mt-0.5 text-xs text-slate-500">Todo al día</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Configuracion */}
+            <button
+              type="button"
+              onClick={() => router.push('/company/settings/company')}
+              className={cn(iconButton, 'hidden sm:inline-flex')}
+              title="Configuración de la empresa"
+            >
+              <Settings className="h-5 w-5" />
+            </button>
+
+            {/* Menu principal */}
+            <button
+              type="button"
+              onClick={() => router.push('/dashboard')}
+              title="Menú principal"
+              className="ml-0.5 inline-flex h-9 flex-shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2CA01C]/40 md:h-10 lg:px-3.5"
+            >
+              <Home className="h-4 w-4" />
+              <span className="hidden lg:inline">Menú principal</span>
+            </button>
           </div>
         </div>
-      </div>
 
-      {/* Barra de pestañas horizontal - Hidden on mobile */}
-      <div className="bg-gradient-to-r from-[#0D2942] to-[#1a3a5c] hidden lg:block shadow-lg">
-        <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-gray-500/30 scrollbar-track-transparent">
-          <nav className="flex space-x-0.5 px-4 py-1.5" aria-label="Tabs">
+        {/* Secciones (escritorio) */}
+        <div className="relative hidden lg:block">
+          {tabEdges.left && (
+            <div className="pointer-events-none absolute inset-y-0 left-0 z-10 flex w-24 items-center bg-gradient-to-r from-white via-white/90 to-transparent pl-3">
+              <button
+                type="button"
+                onClick={() => scrollTabs(-1)}
+                aria-label="Ver las secciones anteriores"
+                className="pointer-events-auto inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-sm transition-colors hover:text-slate-900"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+          {tabEdges.right && (
+            <div className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-24 items-center justify-end bg-gradient-to-l from-white via-white/90 to-transparent pr-3">
+              <button
+                type="button"
+                onClick={() => scrollTabs(1)}
+                aria-label="Ver más secciones"
+                className="pointer-events-auto inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-sm transition-colors hover:text-slate-900"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          <div
+            ref={tabsRef}
+            onScroll={updateTabEdges}
+            className="relative overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <nav className="flex w-max min-w-full items-center gap-0.5 px-3 xl:px-5" aria-label="Secciones">
               {filteredTabSections.map((tab) => {
                 const Icon = tab.icon
                 const isActive = currentTab.id === tab.id
@@ -904,44 +1111,47 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
                 return (
                   <button
                     key={tab.id}
+                    type="button"
+                    data-active={isActive}
+                    aria-current={isActive ? 'page' : undefined}
                     onClick={() => handleTabChange(tab)}
                     className={cn(
-                      'group relative flex items-center gap-2 px-3 xl:px-4 py-2 text-sm font-medium rounded-lg transition-all duration-200 whitespace-nowrap',
-                      isActive
-                        ? 'bg-white text-[#0D2942] shadow-md'
-                        : 'text-white/80 hover:bg-white/10 hover:text-white'
+                      'group relative flex flex-shrink-0 items-center px-0.5 pb-2 pt-0.5 text-sm font-medium transition-colors focus-visible:outline-none',
+                      isActive ? 'text-slate-900' : 'text-slate-500 hover:text-slate-900'
                     )}
                   >
-                    {/* Indicador activo superior */}
-                    {isActive && (
-                      <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-8 h-1 bg-[#2CA01C] rounded-full" />
-                    )}
-
-                    <Icon className={cn(
-                      'w-4 h-4 transition-all duration-200',
-                      isActive ? 'text-[#2CA01C]' : 'text-white/70 group-hover:text-white'
-                    )} />
-                    <span className="hidden xl:inline">{tab.name}</span>
-
-                    {/* Badge de submenús */}
-                    <span className={cn(
-                      'hidden xl:inline text-[10px] px-1.5 py-0.5 rounded-full font-semibold',
-                      isActive
-                        ? 'bg-[#2CA01C]/10 text-[#2CA01C]'
-                        : 'bg-white/10 text-white/60'
-                    )}>
-                      {tab.submenus.length}
+                    <span
+                      className={cn(
+                        'flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 transition-colors group-focus-visible:ring-2 group-focus-visible:ring-[#2CA01C]/40',
+                        !isActive && 'group-hover:bg-slate-100'
+                      )}
+                    >
+                      <Icon
+                        className={cn(
+                          'h-4 w-4 flex-shrink-0 transition-colors',
+                          isActive ? 'text-[#2CA01C]' : 'text-slate-400 group-hover:text-slate-600'
+                        )}
+                      />
+                      {tab.name}
                     </span>
+                    {/* Subrayado de la seccion activa */}
+                    <span
+                      className={cn(
+                        'absolute inset-x-3 bottom-0 h-[3px] rounded-t-full transition-colors',
+                        isActive ? 'bg-[#2CA01C]' : 'bg-transparent'
+                      )}
+                    />
                   </button>
                 )
               })}
             </nav>
           </div>
         </div>
+      </header>
 
         {/* Submenú desplegable con diseño mejorado - Hidden on mobile */}
         {showSubmenu[activeTab] && (
-          <div className="border-t-2 border-[#2CA01C] bg-white shadow-xl hidden lg:block">
+          <div className="hidden border-b border-slate-200/80 bg-white lg:block">
             {/* Título de la sección actual - Más destacado */}
             <div className="px-6 py-3 bg-gradient-to-r from-green-50 to-white border-b border-gray-100">
               <div className="flex items-center justify-between">
@@ -1027,18 +1237,31 @@ export default function CompanyTabsLayout({ children }: Readonly<{ children: Rea
           </div>
         )}
 
-      {/* Mobile: Current page indicator - Mejorado */}
-      <div className="lg:hidden bg-gradient-to-r from-[#0D2942] to-[#1a3a5c] px-4 py-3">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 bg-white/10 rounded-lg px-3 py-1.5">
-            <currentTab.icon className="w-4 h-4 text-[#2CA01C]" />
-            <span className="text-white/80 text-sm font-medium">{currentTab.name}</span>
-          </div>
-          <ChevronRight className="w-4 h-4 text-white/40" />
-          <span className="font-semibold text-white text-sm truncate flex-1 bg-[#2CA01C] px-3 py-1.5 rounded-lg">
-            {activeSection.submenus.find(s => currentUrl === s.href || pathname === s.href)?.name || 'Menú'}
-          </span>
-        </div>
+      {/* Movil: las paginas de la seccion actual, a un toque */}
+      <div className="border-b border-slate-200/80 bg-white lg:hidden">
+        <nav
+          aria-label={`Páginas de ${currentTab.name}`}
+          className="flex gap-2 overflow-x-auto px-3 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {currentTab.submenus.map((submenu) => {
+            const isCurrentPage = currentUrl === submenu.href || pathname === submenu.href
+            return (
+              <Link
+                key={submenu.href}
+                href={submenu.href}
+                aria-current={isCurrentPage ? 'page' : undefined}
+                className={cn(
+                  'flex-shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors',
+                  isCurrentPage
+                    ? 'bg-[#2CA01C] text-white shadow-sm shadow-[#2CA01C]/30'
+                    : 'bg-slate-100 text-slate-600 active:bg-slate-200'
+                )}
+              >
+                {cleanLabel(submenu.name)}
+              </Link>
+            )
+          })}
+        </nav>
       </div>
 
       {/* Contenido principal */}
