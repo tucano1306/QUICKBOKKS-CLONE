@@ -426,9 +426,16 @@ function OdometerHelp({
 
   if (reading != null && vehicle) {
     const since = reading - vehicle.status.lastOdometer
+    const { baseline } = vehicle
+    // Mismo calculo que engineMilesAt en el servidor.
+    const engine =
+      baseline.source === 'improvement'
+        ? Math.max(0, baseline.engineMiles) + Math.max(0, reading - baseline.odometer)
+        : null
     return (
       <span className="text-green-700">
         Se guardará como <strong>{miles(reading)}</strong>
+        {engine != null && <> · motor {miles(engine)}</>}
         {oil && since >= 0 && (
           <>
             {' '}
