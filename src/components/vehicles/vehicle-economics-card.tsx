@@ -56,6 +56,9 @@ export interface VehicleEconomicsData {
     financeCharge: number; paymentsMade: number; scheduledBalance: number
     interestPaid: number; interestRemaining: number; remainingOutlay: number
     drift: null | { scheduled: number; actual: number; drift: number; driftPct: number; projectedExtra: number }
+    contractPayment: number | null; interestPaidLast12: number | null; payoffEstimated: boolean
+    bank: { date: string | null; paymentsMade: number; scheduledBalance: number
+      balance: number | null; payoff: number | null; dueSince: string[] }
   }
   ownership: null | {
     downPayment: number; totalOfPayments: number; financeCharge: number; improvements: number
@@ -240,16 +243,24 @@ export function VehicleEconomicsCard({
                 label="Cancelación hoy"
                 value={money(loan.payoffAmount)}
                 note={
-                  loan.reportedBalance != null
-                    ? `capital ${money(loan.reportedBalance)} + intereses`
-                    : 'capital + intereses devengados'
+                  loan.payoffEstimated
+                    ? `estimada · capital ${money(loan.actualBalance)} + intereses`
+                    : loan.reportedBalance != null
+                      ? `capital ${money(loan.reportedBalance)} + intereses`
+                      : 'capital + intereses devengados'
                 }
               />
             ) : (
               <Stat
                 label="Saldo"
                 value={money(loan.actualBalance)}
-                note={loan.reportedBalance != null ? 'según el banco' : 'cuadro teórico'}
+                note={
+                  loan.reportedBalance == null
+                    ? 'cuadro teórico'
+                    : loan.bank.dueSince.length > 0
+                      ? 'estimado tras los últimos pagos'
+                      : 'según el banco'
+                }
               />
             )}
             <Stat
@@ -258,6 +269,8 @@ export function VehicleEconomicsCard({
               note={`${loan.monthsRemaining} cuotas de ${money(loan.monthlyPayment)}`}
             />
           </div>
+
+          <BankSince loan={loan} />
 
           <div className="mt-5 grid gap-4 sm:grid-cols-3">
             <Stat label="Interés total" value={money(loan.financeCharge)} note={`APR ${(loan.apr * 100).toFixed(2)}%`} />
@@ -325,9 +338,9 @@ export function VehicleEconomicsCard({
                 Debes {money(loan.balanceDrift)} más de capital del que decía el cuadro
               </p>
               <p className="mt-1 text-sm text-amber-800">
-                Tras {loan.paymentsMade} pagos el cuadro de amortización predecía un saldo de{' '}
-                {money(loan.scheduledBalance)}, pero el banco reporta{' '}
-                <strong>{money(loan.actualBalance)}</strong>. No es un error de nadie: con interés
+                Tras {loan.bank.paymentsMade} pagos el cuadro de amortización predecía un saldo de{' '}
+                {money(loan.bank.scheduledBalance)}, pero el banco reporta{' '}
+                <strong>{money(loan.bank.balance ?? loan.actualBalance)}</strong>. No es un error de nadie: con interés
                 diario, parte de cada cuota que debía ir a capital se fue en intereses. Es el mismo
                 fenómeno que la desviación de abajo, visto desde el saldo.
               </p>
@@ -554,5 +567,38 @@ function Stat({
       <p className={`mt-0.5 text-xl font-bold ${color}`}>{value}</p>
       {note && <p className="mt-0.5 text-xs text-gray-400">{note}</p>}
     </div>
+  )
+}
+
+const shortDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+/**
+ * Lo que se ha supuesto desde el ultimo dato del banco.
+ *
+ * Los pagos, el saldo y la cancelacion de arriba son de hoy, pero el banco los
+ * dio otro dia: las cuotas vencidas desde entonces se dan por pagadas. Se dice
+ * para que quien no haya pagado alguna lo vea y lo corrija.
+ */
+function BankSince({ loan }: Readonly<{ loan: NonNullable<VehicleEconomicsData['loan']> }>) {
+  const due = loan.bank.dueSince
+  if (due.length === 0 || !loan.bank.date) return null
+  const list =
+    due.length === 1
+      ? shortDate(due[0])
+      : `${due.slice(0, -1).map(shortDate).join(', ')} y ${shortDate(due[due.length - 1])}`
+  const bankDay = new Date(loan.bank.date).toLocaleDateString('es', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+  return (
+    <p className="mt-3 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600">
+      Los datos del banco son del {bankDay}. Desde entonces{' '}
+      {due.length === 1 ? 'venció la cuota del' : `vencieron ${due.length} cuotas:`} {list}
+      {due.length === 1 ? ', que se da por pagada' : ', que se dan por pagadas'}
+      {loan.reportedBalance != null && ', y con ellas se estiman el saldo y la cancelación'}. Si
+      alguna no se pagó, corrige los pagos hechos en <strong>Editar</strong>.
+    </p>
   )
 }

@@ -17,6 +17,7 @@ import {
 } from '@/components/vehicles/vehicle-value-card'
 import { ValuationFormModal } from '@/components/vehicles/valuation-form-modal'
 import { FormModal } from '@/components/vehicles/form-modal'
+import { loanFields, loanPayload } from '@/components/vehicles/loan-form'
 
 /**
  * Valor del vehiculo.
@@ -318,28 +319,20 @@ export default function VehicleDetailsPage() {
       {modal === 'loan' && (
         <FormModal
           title="Financiación del vehículo"
-          hint="Permite calcular el coste real — enganche más intereses más mejoras — y avisar si debes más de lo que el vehículo vale."
-          fields={[
-            { name: 'lender', label: 'Financiera', placeholder: 'GM Financial' },
-            { name: 'amountFinanced', label: 'Importe financiado ($)', type: 'number', numberKind: 'amount', required: true },
-            { name: 'downPayment', label: 'Enganche ($)', type: 'number', numberKind: 'amount' },
-            { name: 'apr', label: 'APR (%)', type: 'number', required: true, placeholder: '8.90' },
-            { name: 'termMonths', label: 'Plazo (meses)', type: 'number', numberKind: 'integer', required: true },
-            { name: 'contractPayment', label: 'Cuota real del contrato ($)', type: 'number', numberKind: 'amount',
-              hint: 'La que cobra el banco de verdad. Manda sobre la que sale de la fórmula: si no coinciden hay un cargo que no está en el APR.' },
-            { name: 'currentBalance', label: 'Saldo de capital ($)', type: 'number', numberKind: 'amount',
-              hint: 'El principal que queda según el estado de cuenta, sin intereses devengados.' },
-            { name: 'payoffAmount', label: 'Cancelación hoy ($)', type: 'number', numberKind: 'amount',
-              hint: 'Lo que pide el banco para liberar el título. Siempre es mayor que el saldo: incluye los intereses corridos desde el último pago.' },
-            { name: 'payoffDate', label: 'Fecha de esa cancelación', type: 'date' },
-            { name: 'paymentsRemaining', label: 'Pagos restantes', type: 'number', numberKind: 'integer' },
-            { name: 'interestPaidLast12', label: 'Interés pagado últimos 12 meses ($)', type: 'number', numberKind: 'amount',
-              hint: 'Comparado con el cuadro teórico delata los pagos tardíos: tu contrato calcula el interés a diario sobre el saldo (cláusula 1.a)' },
-            { name: 'maturityDate', label: 'Fecha de vencimiento', type: 'date' },
-          ]}
+          hint={
+            active?.loan
+              ? 'Corrige lo que haya cambiado y guarda: lo que no toques se queda como está.'
+              : 'Permite calcular el coste real — enganche más intereses más mejoras — y avisar si debes más de lo que el vehículo vale.'
+          }
+          fields={loanFields(active?.loan ?? null)}
           onCancel={() => setModal(null)}
           onSubmit={(v) =>
-            submit('/api/accounting/vehicle-economics/loan', 'PUT', v, 'Financiación guardada')
+            submit(
+              '/api/accounting/vehicle-economics/loan',
+              'PUT',
+              loanPayload(v, active?.loan ?? null),
+              'Financiación guardada'
+            )
           }
         />
       )}
