@@ -10,7 +10,6 @@ import {
     BarChart3,
     Building2,
     Calculator,
-    DollarSign,
     FileText,
     FolderKanban,
     LayoutDashboard,
@@ -20,7 +19,6 @@ import {
     Settings,
     ShoppingCart,
     Sparkles,
-    Target,
     TrendingUp,
     Zap
 } from 'lucide-react'
@@ -93,14 +91,6 @@ export default function CompanyHomePage() {
       gradient: 'from-cyan-500 to-blue-500'
     },
     {
-      title: 'Nómina',
-      description: 'Procesamiento de nómina Florida con RT-6, 941, 940, W-2',
-      icon: DollarSign,
-      href: '/company/payroll/florida',
-      color: 'emerald',
-      gradient: 'from-emerald-500 to-teal-600'
-    },
-    {
       title: 'Banca',
       description: 'Cuentas bancarias, transferencias y conciliaciones',
       icon: Building2,
@@ -131,14 +121,6 @@ export default function CompanyHomePage() {
       href: '/company/projects/list',
       color: 'pink',
       gradient: 'from-pink-500 to-rose-600'
-    },
-    {
-      title: 'Presupuestos',
-      description: 'Crear presupuestos y comparar con datos reales',
-      icon: Target,
-      href: '/company/budgets/vs-actual',
-      color: 'fuchsia',
-      gradient: 'from-fuchsia-500 to-pink-600'
     },
     {
       title: 'Impuestos',

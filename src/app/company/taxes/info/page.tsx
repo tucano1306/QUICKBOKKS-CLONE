@@ -406,10 +406,6 @@ export default function TaxInfoPage() {
                             return () => router.push('/company/taxes/estimates')
                           case 'Sales & Use Tax':
                             return () => router.push('/company/reports/tax-reports')
-                          case 'Payroll Tax (Form 941)':
-                            return () => router.push('/company/payroll/taxes')
-                          case 'Form W-2':
-                            return () => router.push('/company/payroll/tax-forms')
                           case 'Form 1099-NEC':
                             return () => router.push('/company/vendors/list')
                           default:
@@ -426,10 +422,6 @@ export default function TaxInfoPage() {
                             return 'Pay Now'
                           case 'Sales & Use Tax':
                             return 'File Return'
-                          case 'Payroll Tax (Form 941)':
-                            return 'View Form'
-                          case 'Form W-2':
-                            return 'Generate'
                           case 'Form 1099-NEC':
                             return 'Review'
                           default:

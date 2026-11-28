@@ -12,7 +12,6 @@ import {
     CheckCircle,
     ChevronDown,
     ChevronRight,
-    DollarSign,
     ExternalLink,
     FileCheck,
     FileText,
@@ -28,7 +27,6 @@ import {
     Server,
     Settings,
     Sparkles,
-    Target,
     TrendingUp,
     Users,
     Wrench,
@@ -144,21 +142,6 @@ const tabSections: TabSection[] = [
     ]
   },
   {
-    id: 'payroll',
-    name: 'Nómina',
-    icon: DollarSign,
-    color: 'emerald',
-    submenus: [
-      { name: '🇺🇸 Nómina Florida', href: '/company/payroll/florida', description: 'Sistema completo Florida con RT-6, 941, 940, W-2, 1099' },
-      { name: 'Empleados', href: '/company/payroll/employees', description: 'Registro de personal' },
-      { name: 'Control de Horas', href: '/company/payroll/timesheet', description: 'Horas trabajadas' },
-      { name: 'Cálculo de Nómina', href: '/company/payroll/calculate', description: 'Procesar pagos' },
-      { name: 'Cheques de Pago', href: '/company/payroll/checks', description: 'Emisión de cheques con número' },
-      { name: 'Impuestos de Nómina', href: '/company/payroll/taxes', description: 'Retenciones y contribuciones' },
-      { name: 'Reportes de Nómina', href: '/company/payroll/reports', description: 'Análisis de costos laborales' }
-    ]
-  },
-  {
     id: 'banking',
     name: 'Banca',
     icon: Building2,
@@ -170,18 +153,6 @@ const tabSections: TabSection[] = [
       { name: 'Conciliación', href: '/company/banking/reconciliation', description: 'Cuadrar saldos' },
       { name: '🔄 Reglas Bancarias', href: '/company/banking/rules', description: 'Auto-categorizar transacciones' },
       { name: '📦 Operaciones en Lote', href: '/company/banking/batch', description: 'Procesar múltiples transacciones' }
-    ]
-  },
-  {
-    id: 'budgets',
-    name: 'Presupuestos',
-    icon: Target,
-    color: 'pink',
-    submenus: [
-      { name: 'Crear Presupuesto', href: '/company/budgets/create', description: 'Proyectar ingresos y gastos' },
-      { name: 'Presupuesto vs Real', href: '/company/budgets/vs-actual', description: 'Comparar proyecciones' },
-      { name: 'Flujo de Efectivo', href: '/company/budgets/cash-flow', description: 'Pronóstico de liquidez' },
-      { name: 'Alertas de Presupuesto', href: '/company/budgets/alerts', description: 'Notificaciones automáticas' }
     ]
   },
   {
