@@ -3,18 +3,23 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
-import { AlertCircle, CheckCircle, Gauge } from 'lucide-react'
+import { AlertCircle, CheckCircle, Gauge, Plus } from 'lucide-react'
 import { useCompany } from '@/contexts/CompanyContext'
 import CompanyTabsLayout from '@/components/layout/company-tabs-layout'
-import { MileageControlCard, type MaintenanceData } from '@/components/vehicles/mileage-control-card'
-import { FormModal, type Field } from '@/components/vehicles/form-modal'
+import {
+  MileageControlCard,
+  miles,
+  type MaintenanceData,
+} from '@/components/vehicles/mileage-control-card'
+import { FormModal } from '@/components/vehicles/form-modal'
+import { ServiceFormModal } from '@/components/vehicles/service-form-modal'
 
 /**
  * Control de millas.
  *
  * Responde a una sola pregunta -- cuanto falta para el proximo cambio de
- * aceite -- y lleva el historial para poder comprobar si el estandar se esta
- * cumpliendo de verdad.
+ * aceite -- y deja registrar un servicio en segundos desde cualquier punto de
+ * la pagina, con el boton flotante.
  *
  * Toda la aritmetica llega resuelta de /api/accounting/vehicle-maintenance: la
  * pantalla no calcula millas.
@@ -74,12 +79,16 @@ export default function MileageControlPage() {
     return () => clearTimeout(t)
   }, [message])
 
+  /**
+   * Guarda y devuelve el error, si lo hay, para que el formulario lo muestre
+   * dentro: un aviso en la pagina quedaba tapado por el propio modal.
+   */
   const submit = async (
     url: string,
     method: 'POST' | 'PUT' | 'DELETE',
     body: Record<string, unknown> | null,
     ok: string
-  ) => {
+  ): Promise<string | null> => {
     try {
       const res = await fetch(url, {
         method,
@@ -88,14 +97,14 @@ export default function MileageControlPage() {
       })
       if (!res.ok) {
         const err = await res.json().catch(() => null)
-        setMessage({ type: 'error', text: err?.error || 'No se pudo guardar' })
-        return
+        return err?.error || 'No se pudo guardar'
       }
       setMessage({ type: 'success', text: ok })
       setModal(null)
       await fetchData()
+      return null
     } catch {
-      setMessage({ type: 'error', text: 'No se pudo conectar con el servidor' })
+      return 'No se pudo conectar con el servidor'
     }
   }
 
@@ -106,28 +115,33 @@ export default function MileageControlPage() {
     setModal(m)
   }
 
-  const borrar = (id: string) => {
-    if (!window.confirm('¿Borrar este cambio de aceite del historial?')) return
-    submit(`/api/accounting/vehicle-maintenance/records?id=${id}`, 'DELETE', null, 'Registro borrado')
+  const borrar = async (id: string) => {
+    if (!window.confirm('¿Borrar este servicio del historial?')) return
+    const err = await submit(
+      `/api/accounting/vehicle-maintenance/records?id=${id}`,
+      'DELETE',
+      null,
+      'Servicio borrado'
+    )
+    if (err) setMessage({ type: 'error', text: err })
   }
 
   return (
     <CompanyTabsLayout>
-      <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
-        <header className="flex items-start gap-3">
+      <div className="mx-auto max-w-5xl space-y-6 p-4 pb-28 sm:p-6 sm:pb-28">
+        <header className="flex items-center gap-3">
           <span className="rounded-xl bg-green-100 p-2.5">
             <Gauge className="h-6 w-6 text-[#2CA01C]" />
           </span>
           <div>
             <h1 className="text-2xl font-bold text-[#0D2942] sm:text-3xl">Control de millas</h1>
-            <p className="text-sm text-gray-600">
-              Cambios de aceite y mantenimiento por millas recorridas
-            </p>
+            <p className="text-sm text-gray-600">Cambios de aceite y mantenimiento del vehículo</p>
           </div>
         </header>
 
         {message && (
           <div
+            role={message.type === 'error' ? 'alert' : 'status'}
             className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${
               message.type === 'success'
                 ? 'border-green-200 bg-green-50 text-green-800'
@@ -143,7 +157,7 @@ export default function MileageControlPage() {
           </div>
         )}
 
-        {loading ? (
+        {loading && vehicles.length === 0 ? (
           <div className="rounded-xl border border-gray-100 bg-white p-12 text-center shadow-sm">
             <p className="text-gray-500">Cargando…</p>
           </div>
@@ -190,31 +204,40 @@ export default function MileageControlPage() {
           </div>
         ) : (
           vehicles.map((v) => (
-            <div key={v.asset.id} className="rounded-2xl bg-gray-50/60 p-4 sm:p-6">
-              <MileageControlCard
-                data={v}
-                onAddService={() => open('service', v.asset.id)}
-                onEditInterval={() => open('interval', v.asset.id)}
-                onUpdateMileage={() => open('mileage', v.asset.id)}
-                onDeleteRecord={borrar}
-              />
-            </div>
+            <MileageControlCard
+              key={v.asset.id}
+              data={v}
+              onAddService={() => open('service', v.asset.id)}
+              onEditInterval={() => open('interval', v.asset.id)}
+              onUpdateMileage={() => open('mileage', v.asset.id)}
+              onDeleteRecord={borrar}
+            />
           ))
         )}
 
+        {/* Siempre a mano, este donde este el scroll. */}
+        {vehicles.length > 0 && modal === null && (
+          <button
+            type="button"
+            onClick={() => open('service', active.asset.id)}
+            className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-[#2CA01C] px-5 py-3.5 text-base font-semibold text-white shadow-lg shadow-green-900/20 transition hover:bg-[#248016] hover:shadow-xl sm:bottom-8 sm:right-8"
+          >
+            <Plus className="h-5 w-5" />
+            Registrar servicio
+          </button>
+        )}
+
         {modal === 'service' && active && (
-          <FormModal
-            title="Registrar cambio de aceite"
-            hint="Apunta la lectura del odómetro, no las millas del motor: esas se calculan solas."
-            submitLabel="Registrar"
-            fields={serviceFields(active)}
+          <ServiceFormModal
+            vehicles={vehicles}
+            initialAssetId={active.asset.id}
             onCancel={() => setModal(null)}
-            onSubmit={(v) =>
+            onSubmit={(payload) =>
               submit(
                 '/api/accounting/vehicle-maintenance/records',
                 'POST',
-                { assetId: active.asset.id, ...v },
-                'Cambio registrado'
+                { ...payload },
+                'Servicio registrado'
               )
             }
           />
@@ -222,16 +245,17 @@ export default function MileageControlPage() {
 
         {modal === 'interval' && active && (
           <FormModal
-            title="Intervalo entre cambios"
-            hint="Cada cuántas millas toca el cambio de aceite en este vehículo."
+            title="Cada cuántas millas cambiar el aceite"
+            hint="El aviso de próximo cambio y el semáforo se calculan con este número."
             fields={[
               {
                 name: 'serviceIntervalMiles',
                 label: 'Millas entre cambios',
                 type: 'number',
+                numberKind: 'integer',
                 required: true,
                 defaultValue: active.status.intervalMiles,
-                hint: 'El estándar de esta camioneta es 5.000. Los avisos se calculan sobre este número, así que cambiarlo mueve todo el control.',
+                hint: 'Lo habitual con aceite sintético es entre 5.000 y 7.500.',
               },
             ]}
             onCancel={() => setModal(null)}
@@ -248,15 +272,24 @@ export default function MileageControlPage() {
 
         {modal === 'mileage' && active && (
           <FormModal
-            title="Actualizar millaje"
-            hint="La lectura actual del odómetro. De aquí sale todo el control."
+            title="Actualizar odómetro"
+            hint="Mira el tablero y escribe lo que marca hoy. Con eso se recalcula cuánto falta."
+            submitLabel="Guardar"
             fields={[
               {
                 name: 'currentMileage',
-                label: 'Odómetro',
+                label: 'Odómetro hoy',
                 type: 'number',
+                numberKind: 'integer',
                 required: true,
-                defaultValue: active.asset.currentMileage,
+                placeholder: active.estimate?.isEstimate
+                  ? `Ej. ${Math.round(active.estimate.odometer).toLocaleString('es')}`
+                  : undefined,
+                hint: `Última lectura: ${miles(active.asset.currentMileage)}${
+                  active.asset.lastMileageUpdate
+                    ? ` el ${new Date(active.asset.lastMileageUpdate).toLocaleDateString('es')}`
+                    : ''
+                }.`,
               },
             ]}
             onCancel={() => setModal(null)}
@@ -265,7 +298,7 @@ export default function MileageControlPage() {
                 `/api/accounting/assets/${active.asset.id}`,
                 'PUT',
                 { ...v, lastMileageUpdate: new Date().toISOString() },
-                'Millaje actualizado'
+                'Odómetro actualizado'
               )
             }
           />
@@ -273,35 +306,4 @@ export default function MileageControlPage() {
       </div>
     </CompanyTabsLayout>
   )
-}
-
-/** Campos del cambio de aceite, con el odómetro previsto ya sugerido. */
-function serviceFields(v: MaintenanceData): Field[] {
-  return [
-    {
-      name: 'odometer',
-      label: 'Lectura del odómetro',
-      type: 'number',
-      required: true,
-      defaultValue: Math.max(v.asset.currentMileage, v.status.nextDueOdometer),
-      hint: `El cambio tocaba con el odómetro en ${v.status.nextDueOdometer.toLocaleString('es')}. Corrige con lo que marque de verdad.`,
-    },
-    { name: 'date', label: 'Fecha', type: 'date' },
-    { name: 'cost', label: 'Coste ($)', type: 'number' },
-    { name: 'vendor', label: 'Taller', type: 'text', placeholder: 'Jiffy Lube' },
-    {
-      name: 'oilType',
-      label: 'Tipo de aceite',
-      type: 'text',
-      placeholder: '5W-30 sintético',
-      hint: 'Anotarlo evita cambiar de criterio sin darse cuenta entre un taller y otro.',
-    },
-    {
-      name: 'photoUrl',
-      label: 'Foto del odómetro (enlace)',
-      type: 'text',
-      hint: 'Opcional. Respaldo de la lectura por si hay que revisarla más adelante.',
-    },
-    { name: 'notes', label: 'Notas', type: 'textarea' },
-  ]
 }

@@ -195,8 +195,8 @@ export default function VehicleDetailsPage() {
           hint="El dato que ninguna fórmula puede producir: lo que un dealer o CarMax pagaría de verdad. Sustituye la estimación del modelo."
           fields={[
             { name: 'source', label: 'Fuente', placeholder: 'CarMax, KBB, Dealer Chevrolet…', required: true },
-            { name: 'value', label: 'Valor tasado ($)', type: 'number', required: true },
-            { name: 'mileage', label: 'Millaje en ese momento', type: 'number', required: true,
+            { name: 'value', label: 'Valor tasado ($)', type: 'number', numberKind: 'amount', required: true },
+            { name: 'mileage', label: 'Millaje en ese momento', type: 'number', numberKind: 'integer', required: true,
               hint: 'Sin esto no se puede extrapolar cuando la tasación envejezca' },
             { name: 'date', label: 'Fecha de la tasación', type: 'date' },
             { name: 'notes', label: 'Notas', type: 'textarea' },
@@ -214,12 +214,12 @@ export default function VehicleDetailsPage() {
           hint="Sustituir un componente mayor — un motor, no un cambio de aceite — no es gasto del ejercicio: se capitaliza y alarga la vida útil (IRS §1.263(a)-3)."
           fields={[
             { name: 'label', label: 'Descripción', placeholder: 'Motor 5.3L de reemplazo', required: true },
-            { name: 'cost', label: 'Coste total ($)', type: 'number', required: true },
-            { name: 'addsLifetimeMiles', label: 'Millas de vida útil que añade', type: 'number',
+            { name: 'cost', label: 'Coste total ($)', type: 'number', numberKind: 'amount', required: true },
+            { name: 'addsLifetimeMiles', label: 'Millas de vida útil que añade', type: 'number', numberKind: 'integer',
               hint: 'Es el parámetro que más mueve el valor en libros; conviene validarlo con tu contador. Déjalo en 0 para registrar el coste sin tocar la vida útil.' },
-            { name: 'mileageAtImprovement', label: 'Odómetro el día de la mejora', type: 'number',
+            { name: 'mileageAtImprovement', label: 'Odómetro el día de la mejora', type: 'number', numberKind: 'integer',
               hint: 'Sin este dato hay que asumir el actual, y entonces la mejora se desplaza cada vez que actualizas el odómetro y nunca llega a depreciar.' },
-            { name: 'componentMiles', label: 'Millas que traía la pieza', type: 'number',
+            { name: 'componentMiles', label: 'Millas que traía la pieza', type: 'number', numberKind: 'integer',
               hint: 'Un motor de reemplazo con 15.000 millas no es un motor nuevo. Déjalo vacío si la pieza era nueva.' },
             { name: 'date', label: 'Fecha', type: 'date' },
             { name: 'notes', label: 'Notas', type: 'textarea' },
@@ -237,19 +237,19 @@ export default function VehicleDetailsPage() {
           hint="Permite calcular el coste real — enganche más intereses más mejoras — y avisar si debes más de lo que el vehículo vale."
           fields={[
             { name: 'lender', label: 'Financiera', placeholder: 'GM Financial' },
-            { name: 'amountFinanced', label: 'Importe financiado ($)', type: 'number', required: true },
-            { name: 'downPayment', label: 'Enganche ($)', type: 'number' },
+            { name: 'amountFinanced', label: 'Importe financiado ($)', type: 'number', numberKind: 'amount', required: true },
+            { name: 'downPayment', label: 'Enganche ($)', type: 'number', numberKind: 'amount' },
             { name: 'apr', label: 'APR (%)', type: 'number', required: true, placeholder: '8.90' },
-            { name: 'termMonths', label: 'Plazo (meses)', type: 'number', required: true },
-            { name: 'contractPayment', label: 'Cuota real del contrato ($)', type: 'number',
+            { name: 'termMonths', label: 'Plazo (meses)', type: 'number', numberKind: 'integer', required: true },
+            { name: 'contractPayment', label: 'Cuota real del contrato ($)', type: 'number', numberKind: 'amount',
               hint: 'La que cobra el banco de verdad. Manda sobre la que sale de la fórmula: si no coinciden hay un cargo que no está en el APR.' },
-            { name: 'currentBalance', label: 'Saldo de capital ($)', type: 'number',
+            { name: 'currentBalance', label: 'Saldo de capital ($)', type: 'number', numberKind: 'amount',
               hint: 'El principal que queda según el estado de cuenta, sin intereses devengados.' },
-            { name: 'payoffAmount', label: 'Cancelación hoy ($)', type: 'number',
+            { name: 'payoffAmount', label: 'Cancelación hoy ($)', type: 'number', numberKind: 'amount',
               hint: 'Lo que pide el banco para liberar el título. Siempre es mayor que el saldo: incluye los intereses corridos desde el último pago.' },
             { name: 'payoffDate', label: 'Fecha de esa cancelación', type: 'date' },
-            { name: 'paymentsRemaining', label: 'Pagos restantes', type: 'number' },
-            { name: 'interestPaidLast12', label: 'Interés pagado últimos 12 meses ($)', type: 'number',
+            { name: 'paymentsRemaining', label: 'Pagos restantes', type: 'number', numberKind: 'integer' },
+            { name: 'interestPaidLast12', label: 'Interés pagado últimos 12 meses ($)', type: 'number', numberKind: 'amount',
               hint: 'Comparado con el cuadro teórico delata los pagos tardíos: tu contrato calcula el interés a diario sobre el saldo (cláusula 1.a)' },
             { name: 'maturityDate', label: 'Fecha de vencimiento', type: 'date' },
           ]}
@@ -264,7 +264,7 @@ export default function VehicleDetailsPage() {
         <FormModal
           title="Actualizar millaje"
           hint="La depreciación va por millas recorridas, así que el odómetro al día es lo que mantiene fiel el valor en libros."
-          fields={[{ name: 'currentMileage', label: 'Millas actuales', type: 'number', required: true }]}
+          fields={[{ name: 'currentMileage', label: 'Millas actuales', type: 'number', numberKind: 'integer', required: true }]}
           onCancel={() => setModal(null)}
           onSubmit={(v) =>
             submit(`/api/accounting/assets/${activeId}`, 'PUT', v, 'Millaje actualizado')

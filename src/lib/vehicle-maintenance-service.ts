@@ -2,16 +2,22 @@ import { prisma } from '@/lib/prisma';
 import {
   DEFAULT_OIL_CHANGE_INTERVAL,
   averageInterval,
+  estimateOdometer,
   oilChangeStatus,
   projectDue,
   serviceCost,
   serviceHistory,
+  serviceStats,
+  serviceTimeline,
   type DueProjection,
   type EngineBaseline,
+  type EstimatedOdometer,
   type OilChangeStatus,
   type ServiceCost,
   type ServiceInterval,
   type ServiceRecord,
+  type ServiceStats,
+  type TimelineEntry,
 } from '@/lib/vehicle-maintenance';
 
 const MS_PER_YEAR = 365.25 * 24 * 60 * 60 * 1000;
@@ -32,11 +38,21 @@ export interface VehicleMaintenance {
     date: string | null;
   };
   status: OilChangeStatus;
+  /** Solo los cambios de aceite, con el intervalo cumplido en cada uno. */
   history: ServiceInterval[];
+  /** Todas las visitas al taller, la mas reciente primero. */
+  timeline: TimelineEntry[];
   averageIntervalMiles: number | null;
   projection: DueProjection | null;
   milesPerYear: number;
   cost: ServiceCost;
+  stats: ServiceStats;
+  /**
+   * El odometro proyectado a hoy desde la ultima lectura. Null si nunca se ha
+   * fechado una lectura. La pantalla lo usa para avisar de que la lectura
+   * envejece, no para sustituirla.
+   */
+  estimate: EstimatedOdometer | null;
 }
 
 /**
@@ -68,6 +84,7 @@ export async function getVehicleMaintenance(
     id: r.id,
     date: r.date,
     odometer: r.odometer,
+    type: r.type,
     cost: r.cost,
     vendor: r.vendor,
     oilType: r.oilType,
@@ -106,10 +123,17 @@ export async function getVehicleMaintenance(
     baseline,
     status,
     history,
+    timeline: serviceTimeline(records, baseline, intervalMiles),
     averageIntervalMiles: averageInterval(history),
-    projection: projectDue(status.milesRemaining, milesPerYear, asOf),
+    // Desde el dia de la lectura, no desde hoy: con una lectura de hace tres
+    // semanas, contar los dias desde hoy promete un margen que ya se gasto.
+    projection: projectDue(status.milesRemaining, milesPerYear, asset.lastMileageUpdate ?? asOf),
     milesPerYear,
     cost: serviceCost(records, Math.max(0, currentMileage - baseline.odometer)),
+    stats: serviceStats(records, asOf),
+    estimate: asset.lastMileageUpdate
+      ? estimateOdometer(currentMileage, asset.lastMileageUpdate, milesPerYear, asOf)
+      : null,
   };
 }
 
