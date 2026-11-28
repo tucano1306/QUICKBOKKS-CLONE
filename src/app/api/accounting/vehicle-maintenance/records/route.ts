@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { resolveAssetAccess } from '@/lib/company-access'
 import { runOilChangeAlerts } from '@/lib/vehicle-alerts-service'
-import { checkOdometerReading } from '@/lib/vehicle-maintenance'
+import { checkOdometerReading, serializeServiceTypes } from '@/lib/vehicle-maintenance'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +14,10 @@ export const dynamic = 'force-dynamic'
  * Lo que se guarda es la LECTURA DEL ODOMETRO, que es lo unico observable. Las
  * millas del motor se derivan despues a partir de la linea base; guardarlas
  * tambien seria duplicar un dato que puede acabar contradiciendose.
+ *
+ * `types` es la lista de lo que se hizo en la visita (OIL_CHANGE,
+ * TIRE_ROTATION...). Sin ella se asume cambio de aceite, que era lo unico que
+ * se registraba antes.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -23,7 +27,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json()
-    const { assetId, odometer, date, cost, vendor, oilType, photoUrl, notes, type } = body
+    const { assetId, odometer, date, cost, vendor, oilType, photoUrl, notes, type, types } = body
 
     if (!assetId || odometer == null) {
       return NextResponse.json(
@@ -35,6 +39,28 @@ export async function POST(request: NextRequest) {
     const reading = Number(odometer)
     if (!Number.isFinite(reading) || reading < 0) {
       return NextResponse.json({ error: 'La lectura del odómetro no es válida' }, { status: 400 })
+    }
+
+    const requested = types ?? type
+    const serviceType = requested == null ? 'OIL_CHANGE' : serializeServiceTypes(requested)
+    if (!serviceType) {
+      return NextResponse.json({ error: 'Elige qué servicio se hizo' }, { status: 400 })
+    }
+
+    const readingDate = date ? new Date(date) : new Date()
+    if (Number.isNaN(readingDate.getTime())) {
+      return NextResponse.json({ error: 'La fecha no es válida' }, { status: 400 })
+    }
+    if (readingDate.getTime() > Date.now() + 36 * 60 * 60 * 1000) {
+      return NextResponse.json(
+        { error: 'La fecha está en el futuro: registra el servicio cuando se haga.' },
+        { status: 400 }
+      )
+    }
+
+    const amount = cost != null && cost !== '' ? Number(cost) : null
+    if (amount != null && (!Number.isFinite(amount) || amount < 0)) {
+      return NextResponse.json({ error: 'El costo no es válido' }, { status: 400 })
     }
 
     const access = await resolveAssetAccess(session.user.id, assetId)
@@ -53,18 +79,28 @@ export async function POST(request: NextRequest) {
       where: { id: assetId },
       select: { currentMileage: true, lastMileageUpdate: true },
     })
-    const mayor = await prisma.vehicleServiceRecord.findFirst({
-      where: { assetId },
-      orderBy: { odometer: 'desc' },
-      select: { odometer: true },
-    })
-    const readingDate = date ? new Date(date) : new Date()
+    // Los servicios de antes y de despues de esta fecha acotan la lectura: se
+    // puede apuntar tarde un servicio viejo, pero no con mas millas que el
+    // siguiente ni con menos que el anterior.
+    const [anterior, siguiente] = await Promise.all([
+      prisma.vehicleServiceRecord.findFirst({
+        where: { assetId, date: { lte: readingDate } },
+        orderBy: { odometer: 'desc' },
+        select: { odometer: true },
+      }),
+      prisma.vehicleServiceRecord.findFirst({
+        where: { assetId, date: { gt: readingDate } },
+        orderBy: { odometer: 'asc' },
+        select: { odometer: true, date: true },
+      }),
+    ])
     const check = checkOdometerReading({
       reading: Math.round(reading),
       lastKnown: asset0?.currentMileage ?? null,
       lastKnownDate: asset0?.lastMileageUpdate ?? null,
       readingDate,
-      highestServiceOdometer: mayor?.odometer ?? null,
+      highestServiceOdometer: anterior?.odometer ?? null,
+      nextService: siguiente,
     })
     if (!check.ok) {
       return NextResponse.json({ error: check.reason }, { status: 400 })
@@ -74,10 +110,10 @@ export async function POST(request: NextRequest) {
       data: {
         assetId,
         companyId: access.companyId,
-        type: typeof type === 'string' && type.trim() ? type.trim() : 'OIL_CHANGE',
+        type: serviceType,
         odometer: Math.round(reading),
         date: readingDate,
-        cost: cost != null && cost !== '' ? Number(cost) : null,
+        cost: amount,
         vendor: vendor || null,
         oilType: oilType || null,
         photoUrl: photoUrl || null,
@@ -93,9 +129,16 @@ export async function POST(request: NextRequest) {
       select: { currentMileage: true },
     })
     if (asset && (asset.currentMileage ?? 0) < record.odometer) {
+      // La fecha del servicio llega sin hora y queda en medianoche UTC, que en
+      // America es el dia anterior: la lectura del 22 se veia "del 21". A
+      // mediodia UTC es el mismo dia en cualquier zona de UTC-11 a UTC+11.
+      const stamp =
+        typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+          ? new Date(record.date.getTime() + 12 * 60 * 60 * 1000)
+          : record.date
       await prisma.asset.update({
         where: { id: assetId },
-        data: { currentMileage: record.odometer, lastMileageUpdate: record.date },
+        data: { currentMileage: record.odometer, lastMileageUpdate: stamp },
       })
     }
 

@@ -19,6 +19,11 @@ import {
   estimateOdometer,
   alertDecision,
   checkOdometerReading,
+  isOilChange,
+  parseServiceTypes,
+  serializeServiceTypes,
+  serviceStats,
+  serviceTimeline,
   type ServiceRecord,
 } from '@/lib/vehicle-maintenance';
 
@@ -510,3 +515,140 @@ describe('checkOdometerReading', () => {
     ).toBe(true)
   })
 })
+
+describe('tipos de servicio', () => {
+  it('un registro sin tipo es un cambio de aceite, como todos los de antes', () => {
+    expect(parseServiceTypes(null)).toEqual(['OIL_CHANGE']);
+    expect(parseServiceTypes('')).toEqual(['OIL_CHANGE']);
+  });
+
+  it('una visita puede llevar varios, en orden fijo y sin repetir', () => {
+    expect(parseServiceTypes('TIRE_ROTATION, oil_change,TIRE_ROTATION')).toEqual([
+      'OIL_CHANGE',
+      'TIRE_ROTATION',
+    ]);
+  });
+
+  it('un codigo desconocido no se pierde: queda como Otro', () => {
+    expect(parseServiceTypes('LAVADO')).toEqual(['OTHER']);
+  });
+
+  it('del formulario se guarda solo lo conocido', () => {
+    expect(serializeServiceTypes(['BRAKES', 'OIL_CHANGE', 'nada'])).toBe('OIL_CHANGE,BRAKES');
+    expect(serializeServiceTypes('AIR_FILTER')).toBe('AIR_FILTER');
+  });
+
+  it('sin ningun tipo valido no se guarda nada', () => {
+    expect(serializeServiceTypes([])).toBeNull();
+    expect(serializeServiceTypes(['nada'])).toBeNull();
+    expect(serializeServiceTypes(42)).toBeNull();
+  });
+
+  it('solo el cambio de aceite cuenta como cambio de aceite', () => {
+    expect(isOilChange({ type: 'OIL_CHANGE,TIRE_ROTATION' })).toBe(true);
+    expect(isOilChange({ type: 'OIL_FILTER' })).toBe(false);
+  });
+});
+
+describe('otros servicios no tocan el contador del aceite', () => {
+  const aceite = rec('a', 141957, '2026-10-14T00:00:00Z', 238.53);
+  const rotacion: ServiceRecord = {
+    ...rec('r', 144500, '2026-11-01T00:00:00Z', 40),
+    type: 'TIRE_ROTATION',
+  };
+
+  it('una rotacion posterior no reinicia el intervalo', () => {
+    const s = oilChangeStatus({
+      records: [aceite, rotacion],
+      currentOdometer: 145822,
+      baseline: BASE,
+    });
+    expect(s.lastOdometer).toBe(141957);
+    expect(s.nextDueOdometer).toBe(146957);
+  });
+
+  it('el historial de intervalos es solo de aceite', () => {
+    expect(serviceHistory([aceite, rotacion], BASE).map((h) => h.record.id)).toEqual(['a']);
+  });
+
+  it('la linea de tiempo lleva todo, lo mas reciente primero', () => {
+    const t = serviceTimeline([aceite, rotacion], BASE);
+    expect(t.map((e) => e.record.id)).toEqual(['r', 'a']);
+    expect(t[0].types).toEqual(['TIRE_ROTATION']);
+    expect(t[0].oil).toBeNull();
+    expect(t[1].oil).toEqual({ milesSincePrevious: 3307, vsInterval: -1693 });
+  });
+
+  it('el cambio real del 22/11 se mide contra el anterior: 744 mi tarde', () => {
+    const nuevo = rec('n', 147701, '2026-11-22T00:00:00Z', 186.48);
+    const t = serviceTimeline([aceite, rotacion, nuevo], BASE);
+    expect(t[0].record.id).toBe('n');
+    expect(t[0].oil).toEqual({ milesSincePrevious: 5744, vsInterval: 744 });
+  });
+});
+
+describe('serviceStats', () => {
+  const asOf = new Date('2026-11-28T12:00:00Z');
+  const registros: ServiceRecord[] = [
+    rec('viejo', 120000, '2025-12-20T00:00:00Z', 90),
+    rec('a', 141957, '2026-10-14T00:00:00Z', 238.53),
+    { ...rec('r', 144500, '2026-11-01T00:00:00Z', 40), type: 'TIRE_ROTATION' },
+    rec('n', 147701, '2026-11-22T00:00:00Z', 186.48),
+  ];
+
+  it('suma lo gastado este año, de cualquier servicio', () => {
+    const s = serviceStats(registros, asOf);
+    expect(s.year).toBe(2026);
+    expect(s.spentThisYear).toBeCloseTo(465.01, 2);
+    expect(s.servicesThisYear).toBe(3);
+  });
+
+  it('cuenta los cambios de aceite del año', () => {
+    expect(serviceStats(registros, asOf).oilChangesThisYear).toBe(2);
+  });
+
+  it('el costo promedio es solo de los cambios de aceite', () => {
+    expect(serviceStats(registros, asOf).averageOilChangeCost).toBeCloseTo((90 + 238.53 + 186.48) / 3, 2);
+  });
+
+  it('el 1 de enero cuenta en su año aunque se mire desde otra zona horaria', () => {
+    const s = serviceStats([rec('x', 1, '2026-01-01T00:00:00Z', 10)], asOf);
+    expect(s.servicesThisYear).toBe(1);
+  });
+
+  it('sin costos no inventa un promedio', () => {
+    expect(serviceStats([rec('x', 1, '2026-03-01T00:00:00Z')], asOf).averageOilChangeCost).toBeNull();
+  });
+});
+
+describe('checkOdometerReading con servicios apuntados tarde', () => {
+  const HOY = new Date('2026-11-28T00:00:00Z');
+
+  it('repite lo que llego, para ver que no es lo que se escribio', () => {
+    // "147.701" leido como 147,701 por un input numerico.
+    const r = checkOdometerReading({ reading: 148, readingDate: HOY, highestServiceOdometer: 141957 });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/Lleg[oó] 148 mi/);
+  });
+
+  it('un servicio viejo puede apuntarse tarde por debajo del ultimo', () => {
+    expect(
+      checkOdometerReading({
+        reading: 135000,
+        readingDate: new Date('2026-07-01T00:00:00Z'),
+        highestServiceOdometer: null,
+        nextService: { odometer: 141957, date: new Date('2026-10-14T00:00:00Z') },
+      }).ok
+    ).toBe(true);
+  });
+
+  it('pero no con mas millas que el servicio siguiente', () => {
+    const r = checkOdometerReading({
+      reading: 143000,
+      readingDate: new Date('2026-07-01T00:00:00Z'),
+      nextService: { odometer: 141957, date: new Date('2026-10-14T00:00:00Z') },
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/14\/10\/2026/);
+  });
+});

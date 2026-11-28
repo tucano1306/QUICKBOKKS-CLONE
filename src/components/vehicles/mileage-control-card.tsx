@@ -1,17 +1,51 @@
 'use client'
 
-import { Droplet, Gauge, History, Plus, Settings2, Trash2, Wrench } from 'lucide-react'
+import {
+  AlertOctagon,
+  AlertTriangle,
+  Car,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Gauge,
+  History,
+  Plus,
+  Settings2,
+  Trash2,
+  Wrench,
+} from 'lucide-react'
 
 /**
  * Control de millas de un vehiculo.
  *
- * La pieza central es el anillo: cuanto queda para el proximo cambio de aceite.
- * Todo lo demas lo rodea, porque la pregunta que se viene a responder aqui es
- * una sola -- cuanto falta.
+ * Se tiene que entender en cinco segundos: cuantas millas lleva, cuando toca
+ * el proximo cambio de aceite y si va bien, justo o tarde. Eso va arriba y en
+ * grande. Debajo, lo que se ha gastado y el historial por años. El detalle
+ * del motor de reemplazo existe, pero plegado: no es lo que se viene a mirar.
  *
- * El componente no calcula nada. Todo llega resuelto de
+ * El componente no calcula millas. Todo llega resuelto de
  * /api/accounting/vehicle-maintenance.
  */
+
+export type ServiceTypeCode =
+  | 'OIL_CHANGE'
+  | 'OIL_FILTER'
+  | 'AIR_FILTER'
+  | 'TIRE_ROTATION'
+  | 'BRAKES'
+  | 'OTHER'
+
+export interface ServiceRecordData {
+  id: string
+  date: string
+  odometer: number
+  type?: string | null
+  cost: number | null
+  vendor: string | null
+  oilType: string | null
+  notes: string | null
+  photoUrl: string | null
+}
 
 export interface MaintenanceData {
   asset: {
@@ -43,43 +77,138 @@ export interface MaintenanceData {
     engineMilesAtNextChange: number
   }
   history: Array<{
-    record: {
-      id: string
-      date: string
-      odometer: number
-      cost: number | null
-      vendor: string | null
-      oilType: string | null
-      notes: string | null
-      photoUrl: string | null
-    }
+    record: ServiceRecordData
     milesSincePrevious: number
     vsInterval: number
+    engineMiles: number
+  }>
+  timeline: Array<{
+    record: ServiceRecordData
+    types: ServiceTypeCode[]
+    oil: { milesSincePrevious: number; vsInterval: number } | null
     engineMiles: number
   }>
   averageIntervalMiles: number | null
   projection: { days: number; date: string } | null
   milesPerYear: number
   cost: { total: number; count: number; average: number; perMile: number }
+  stats: {
+    year: number
+    spentThisYear: number
+    servicesThisYear: number
+    oilChangesThisYear: number
+    averageOilChangeCost: number | null
+  }
+  estimate: {
+    odometer: number
+    knownOdometer: number
+    daysSinceReading: number
+    projectedMiles: number
+    isEstimate: boolean
+  } | null
 }
 
-const miles = (n: number) => `${Math.round(n).toLocaleString('es')} mi`
-const money = (n: number) =>
+export const SERVICE_LABEL: Record<ServiceTypeCode, string> = {
+  OIL_CHANGE: 'Cambio de aceite',
+  OIL_FILTER: 'Filtro de aceite',
+  AIR_FILTER: 'Filtro de aire',
+  TIRE_ROTATION: 'Rotación de neumáticos',
+  BRAKES: 'Frenos',
+  OTHER: 'Otro',
+}
+
+// Con agrupacion siempre: en 'es' los numeros de cuatro cifras salen sin punto
+// ("1135") y se leian peor que los de cinco ("145.822") justo al lado.
+const milesFormat = new Intl.NumberFormat('es', {
+  maximumFractionDigits: 0,
+  useGrouping: 'always',
+} as Intl.NumberFormatOptions)
+export const miles = (n: number) => `${milesFormat.format(Math.round(n))} mi`
+export const money = (n: number) =>
   `$${n.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+/** Fecha de un servicio: se guarda como dia sin hora (medianoche UTC). */
+export const serviceDay = (iso: string) => new Date(iso).toLocaleDateString('es', { timeZone: 'UTC' })
+const longDay = (iso: string) =>
+  new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+/** Fecha de un instante (la ultima lectura, una proyeccion): en hora local. */
 const day = (iso: string) => new Date(iso).toLocaleDateString('es')
 
-const TONE = {
-  ok: { ring: '#2CA01C', bg: 'bg-green-50', border: 'border-green-200', text: 'text-green-900' },
-  soon: { ring: '#D97706', bg: 'bg-amber-50', border: 'border-amber-200', text: 'text-amber-900' },
-  due: { ring: '#EA580C', bg: 'bg-orange-50', border: 'border-orange-200', text: 'text-orange-900' },
-  overdue: { ring: '#DC2626', bg: 'bg-red-50', border: 'border-red-200', text: 'text-red-900' },
-} as const
+/** A partir de cuantos dias la lectura se da por vieja y se avisa. */
+const STALE_DAYS = 3
 
-const HEADLINE = {
-  ok: 'Todo en orden',
-  soon: 'Se acerca el cambio',
-  due: 'Toca cambiar el aceite',
-  overdue: 'Cambio de aceite vencido',
+/**
+ * Los cuatro niveles del calculo se pintan como tres: al conductor le basta
+ * con saber si va bien, si se acerca o si ya se paso.
+ */
+type Light = 'green' | 'amber' | 'red'
+const lightOf = (level: MaintenanceData['status']['level']): Light =>
+  level === 'overdue' ? 'red' : level === 'ok' ? 'green' : 'amber'
+const RANK: Record<Light, number> = { green: 0, amber: 1, red: 2 }
+
+/** Mismos umbrales que el calculo (80%, 95%, 100%), sobre un porcentaje cualquiera. */
+const lightForPercent = (pct: number): Light => (pct > 100 ? 'red' : pct >= 80 ? 'amber' : 'green')
+
+/**
+ * Lo que se le dice al conductor: la lectura, o la estimacion si la lectura es
+ * vieja y la estimacion es peor.
+ *
+ * Con una lectura de hace tres semanas, el semaforo en verde mientras el
+ * aviso por correo dice que el cambio ya paso era una contradiccion. Cuando
+ * manda la estimacion, se dice que es estimada.
+ */
+function verdict({ status, estimate }: MaintenanceData) {
+  const stale =
+    !!estimate?.isEstimate && estimate.daysSinceReading >= STALE_DAYS ? estimate : null
+  const read = lightOf(status.level)
+
+  if (stale) {
+    const pct = ((stale.odometer - status.lastOdometer) / status.intervalMiles) * 100
+    const est = lightForPercent(pct)
+    if (RANK[est] > RANK[read]) {
+      return {
+        light: est,
+        estimated: true,
+        remaining: status.nextDueOdometer - stale.odometer,
+        percent: pct,
+      }
+    }
+  }
+  return {
+    light: read,
+    estimated: false,
+    remaining: status.milesRemaining,
+    percent: status.percentUsed,
+  }
+}
+
+const LIGHT = {
+  green: {
+    label: 'Al día',
+    estimatedLabel: 'Al día',
+    Icon: CheckCircle2,
+    pill: 'bg-green-100 text-green-800 ring-green-200',
+    card: 'border-green-200 bg-gradient-to-br from-green-50 to-white',
+    bar: 'bg-[#2CA01C]',
+    text: 'text-green-800',
+  },
+  amber: {
+    label: 'Servicio próximo',
+    estimatedLabel: 'Probablemente próximo',
+    Icon: AlertTriangle,
+    pill: 'bg-amber-100 text-amber-800 ring-amber-200',
+    card: 'border-amber-200 bg-gradient-to-br from-amber-50 to-white',
+    bar: 'bg-amber-500',
+    text: 'text-amber-800',
+  },
+  red: {
+    label: 'Servicio vencido',
+    estimatedLabel: 'Probablemente vencido',
+    Icon: AlertOctagon,
+    pill: 'bg-red-100 text-red-800 ring-red-200',
+    card: 'border-red-200 bg-gradient-to-br from-red-50 to-white',
+    bar: 'bg-red-600',
+    text: 'text-red-800',
+  },
 } as const
 
 export function MileageControlCard({
@@ -95,347 +224,462 @@ export function MileageControlCard({
   onUpdateMileage?: () => void
   onDeleteRecord?: (id: string) => void
 }>) {
-  const { asset, baseline, status, history, projection } = data
-  const tone = TONE[status.level]
+  const { asset, status, stats } = data
+  const v = verdict(data)
+  const light = LIGHT[v.light]
 
   return (
     <div className="space-y-5">
-      {/* Cabecera */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-[#0D2942] sm:text-2xl">{asset.name}</h2>
-          <p className="text-sm text-gray-500">
-            {asset.vin ? `VIN ${asset.vin} · ` : ''}
-            {asset.assetNumber}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {onUpdateMileage && (
-            <button
-              type="button"
-              onClick={onUpdateMileage}
-              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
-            >
-              <Gauge className="h-4 w-4" />
-              Actualizar millaje
-            </button>
-          )}
-          {onAddService && (
-            <button
-              type="button"
-              onClick={onAddService}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#2CA01C] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#248016]"
-            >
-              <Plus className="h-4 w-4" />
-              Registrar cambio
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* El anillo: cuanto falta */}
-      <div className={`rounded-2xl border ${tone.border} ${tone.bg} p-5 sm:p-7`}>
-        <div className="flex flex-col items-center gap-7 sm:flex-row sm:items-center">
-          <ProgressRing percent={status.percentUsed} color={tone.ring} level={status.level} />
-
-          <div className="min-w-0 flex-1 text-center sm:text-left">
-            <p className={`text-lg font-bold ${tone.text}`}>{HEADLINE[status.level]}</p>
-
-            <p className="mt-1 text-3xl font-bold text-[#0D2942]">
-              {status.milesRemaining >= 0
-                ? `Faltan ${miles(status.milesRemaining)}`
-                : `Pasado por ${miles(Math.abs(status.milesRemaining))}`}
-            </p>
-
-            <p className="mt-2 text-sm text-gray-700">
-              Llevas <strong>{miles(status.milesSinceLast)}</strong> de las{' '}
-              {miles(status.intervalMiles)} del intervalo. El próximo toca con el odómetro en{' '}
-              <strong>{miles(status.nextDueOdometer)}</strong>.
-            </p>
-
-            {projection && (
-              <p className="mt-2 text-sm text-gray-600">
-                {projection.days >= 0 ? (
-                  <>
-                    A tu ritmo actual serían unos <strong>{Math.round(projection.days)} días</strong>
-                    , sobre el {day(projection.date)}.
-                  </>
-                ) : (
-                  <>
-                    Deberías haberlo hecho hace unos{' '}
-                    <strong>{Math.abs(Math.round(projection.days))} días</strong>, sobre el{' '}
-                    {day(projection.date)}.
-                  </>
-                )}
-              </p>
-            )}
+      {/* Lo que se viene a mirar */}
+      <section
+        className={`rounded-2xl border p-5 shadow-sm sm:p-7 ${light.card}`}
+        aria-label={`Estado de ${asset.name}`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="rounded-xl bg-white p-2.5 shadow-sm ring-1 ring-gray-100">
+              <Car className="h-6 w-6 text-[#0D2942]" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="truncate text-xl font-bold text-[#0D2942] sm:text-2xl">
+                {asset.name}
+              </h2>
+              {asset.vin && <p className="truncate text-xs text-gray-500">VIN {asset.vin}</p>}
+            </div>
           </div>
-        </div>
-      </div>
-
-      {/* Las dos escalas de millas */}
-      <div className="rounded-xl border border-gray-200 bg-white p-5">
-        <div className="flex items-center gap-2">
-          <Wrench className="h-5 w-5 text-[#0077C5]" />
-          <h3 className="font-semibold text-[#0D2942]">Odómetro y motor no cuentan lo mismo</h3>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold ring-1 ${light.pill}`}
+          >
+            <light.Icon className="h-4 w-4" />
+            {v.estimated ? light.estimatedLabel : light.label}
+          </span>
         </div>
 
-        <div className="mt-4 grid gap-4 sm:grid-cols-3">
-          <Stat
+        {/* En el movil "Faltan" va primero y a lo ancho: es la respuesta. */}
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <BigNumber
             label="Odómetro"
             value={miles(asset.currentMileage)}
             note={
               asset.lastMileageUpdate
-                ? `actualizado el ${day(asset.lastMileageUpdate)}`
-                : 'sin actualizar'
+                ? `leído el ${day(asset.lastMileageUpdate)}`
+                : 'sin fecha de lectura'
             }
           />
-          <Stat
-            label="Millas del motor"
-            value={miles(status.engineMilesNow)}
-            note={`traía ${miles(baseline.engineMiles)} al instalarse`}
-            highlight
+          <BigNumber
+            label="Próximo cambio de aceite"
+            value={miles(status.nextDueOdometer)}
+            note={nextNote(data)}
           />
-          {/* Vencido, el "proximo" cambio esta en el pasado: con la etiqueta de
-              futuro salia una cifra menor que las millas actuales y no se
-              entendia nada. */}
-          <Stat
-            label={status.milesRemaining < 0 ? 'Debió cambiarse con' : 'En el próximo cambio'}
-            value={miles(status.engineMilesAtNextChange)}
-            note={
-              status.milesRemaining < 0
-                ? `millas del motor · hace ${miles(Math.abs(status.milesRemaining))}`
-                : 'millas del motor'
-            }
-          />
+          {v.estimated ? (
+            <BigNumber
+              label={v.remaining < 0 ? 'Vencido por (estimado)' : 'Faltan (estimado)'}
+              value={`~${miles(Math.abs(v.remaining))}`}
+              note={`con la lectura del ${day(asset.lastMileageUpdate as string)} ${
+                status.milesRemaining >= 0 ? 'faltaban' : 'ya pasaba por'
+              } ${miles(Math.abs(status.milesRemaining))}`}
+              tone={light.text}
+              hero
+            />
+          ) : (
+            <BigNumber
+              label={status.milesRemaining >= 0 ? 'Faltan' : 'Vencido por'}
+              value={miles(Math.abs(status.milesRemaining))}
+              note={dueNote(data)}
+              tone={light.text}
+              hero
+            />
+          )}
         </div>
 
-        <p className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
-          {baseline.source === 'improvement' ? (
-            <>
-              El odómetro marca las millas del chasis. El motor instalado
-              {baseline.date ? ` el ${day(baseline.date)}` : ''} traía{' '}
-              <strong>{miles(baseline.engineMiles)}</strong> propias con el odómetro en{' '}
-              {miles(baseline.odometer)}, así que desde entonces las dos cuentas van separadas{' '}
-              <strong>{miles(baseline.odometer - baseline.engineMiles)}</strong>. El aceite es del
-              motor; la lectura, del odómetro.
-            </>
-          ) : (
-            <>
-              Motor de fábrica: odómetro y motor cuentan lo mismo desde la compra.
-            </>
-          )}
-        </p>
-      </div>
+        <ProgressBar data={data} barClass={light.bar} estimatedPercent={v.estimated ? v.percent : null} />
 
-      {/* Referencia e intervalo */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Panel
-          label="Intervalo"
-          value={miles(status.intervalMiles)}
-          note="entre cambios"
+        <StaleReading data={data} onUpdateMileage={onUpdateMileage} />
+
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+          {onAddService && (
+            <button
+              type="button"
+              onClick={onAddService}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2CA01C] px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[#248016]"
+            >
+              <Plus className="h-5 w-5" />
+              Registrar servicio
+            </button>
+          )}
+          {onUpdateMileage && (
+            <button
+              type="button"
+              onClick={onUpdateMileage}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+            >
+              <Gauge className="h-4 w-4" />
+              Actualizar odómetro
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Lo que se ha gastado */}
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Estadísticas">
+        <Tile
+          label={`Gasto en ${stats.year}`}
+          value={money(stats.spentThisYear)}
+          note={`${stats.servicesThisYear} ${stats.servicesThisYear === 1 ? 'servicio' : 'servicios'}`}
+        />
+        <Tile
+          label={`Cambios de aceite en ${stats.year}`}
+          value={String(stats.oilChangesThisYear)}
+          note={
+            status.lastDate ? `el último, el ${serviceDay(status.lastDate)}` : 'aún sin registrar'
+          }
+        />
+        <Tile
+          label="Costo promedio por cambio"
+          value={stats.averageOilChangeCost != null ? money(stats.averageOilChangeCost) : '—'}
+          note={stats.averageOilChangeCost != null ? 'de los cambios con costo' : 'sin costos aún'}
+        />
+        <Tile
+          label="Cambio de aceite"
+          value={`cada ${miles(status.intervalMiles)}`}
+          note="el intervalo que usa el aviso"
           action={onEditInterval && { label: 'Cambiar', onClick: onEditInterval }}
         />
-        <Panel
-          label="Última referencia"
-          value={miles(status.lastOdometer)}
-          note={
-            status.isBaseline
-              ? 'salida del taller — aún sin cambios registrados'
-              : status.lastDate
-                ? `cambio del ${day(status.lastDate)}`
-                : 'último cambio'
-          }
-          warn={status.isBaseline}
-        />
-        <Panel
-          label="Intervalo real medio"
-          value={data.averageIntervalMiles != null ? miles(data.averageIntervalMiles) : '—'}
-          note={
-            data.averageIntervalMiles != null
-              ? data.averageIntervalMiles > status.intervalMiles
-                ? `${miles(data.averageIntervalMiles - status.intervalMiles)} por encima del estándar`
-                : 'dentro del estándar'
-              : 'aún sin historial'
-          }
-          warn={
-            data.averageIntervalMiles != null && data.averageIntervalMiles > status.intervalMiles
-          }
-        />
-        <Panel
-          label="Gasto en aceite"
-          value={data.cost.count > 0 ? money(data.cost.total) : '—'}
-          note={
-            data.cost.count > 0
-              ? `${data.cost.count} cambios · ${money(data.cost.average)} de media`
-              : 'sin costes registrados'
-          }
-        />
-      </div>
+      </section>
 
-      {/* Historial */}
-      <div className="rounded-xl border border-gray-200 bg-white p-5">
-        <div className="flex items-center gap-2">
-          <History className="h-5 w-5 text-[#0077C5]" />
-          <h3 className="font-semibold text-[#0D2942]">Historial de cambios</h3>
-          {history.length > 0 && (
-            <span className="ml-auto text-sm text-gray-500">{history.length}</span>
-          )}
-        </div>
+      <Timeline data={data} onDeleteRecord={onDeleteRecord} />
 
-        {history.length === 0 ? (
-          <div className="mt-4 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-8 text-center">
-            <Droplet className="mx-auto h-8 w-8 text-gray-400" />
-            <p className="mt-2 text-sm font-medium text-[#0D2942]">Aún no hay ningún cambio</p>
-            <p className="mt-1 text-sm text-gray-600">
-              El control parte de la salida del taller, con el odómetro en{' '}
-              {miles(baseline.odometer)}. Registra el primer cambio cuando lo hagas.
-            </p>
-          </div>
-        ) : (
-          <ul className="mt-4 space-y-2">
-            {history.map((h) => (
-              <li
-                key={h.record.id}
-                className="flex flex-wrap items-center gap-3 rounded-lg bg-gray-50 px-4 py-3"
-              >
-                <Droplet className="h-5 w-5 shrink-0 text-[#0077C5]" />
-
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-[#0D2942]">
-                    {miles(h.record.odometer)}
-                    <span className="ml-2 font-normal text-gray-500">
-                      · motor {miles(h.engineMiles)}
-                    </span>
-                  </p>
-                  <p className="text-xs text-gray-500">
-                    {day(h.record.date)}
-                    {h.record.vendor ? ` · ${h.record.vendor}` : ''}
-                    {h.record.oilType ? ` · ${h.record.oilType}` : ''}
-                    {' · '}
-                    {miles(h.milesSincePrevious)} desde el anterior
-                  </p>
-                  {h.record.notes && (
-                    <p className="mt-0.5 text-xs text-gray-500">{h.record.notes}</p>
-                  )}
-                </div>
-
-                <IntervalBadge vsInterval={h.vsInterval} />
-
-                {h.record.cost != null && (
-                  <span className="text-sm font-semibold text-[#0D2942]">
-                    {money(h.record.cost)}
-                  </span>
-                )}
-
-                {onDeleteRecord && (
-                  <button
-                    type="button"
-                    onClick={() => onDeleteRecord(h.record.id)}
-                    aria-label="Borrar este registro"
-                    className="rounded p-1.5 text-gray-400 transition hover:bg-red-50 hover:text-red-600"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <EngineDetails data={data} />
     </div>
   )
 }
 
-/** Anillo de progreso. Pasado el 100% se llena y cambia de color, no se desborda. */
-function ProgressRing({
-  percent,
-  color,
-  level,
-}: Readonly<{ percent: number; color: string; level: string }>) {
-  const size = 150
-  const stroke = 13
-  const r = (size - stroke) / 2
-  const circumference = 2 * Math.PI * r
-  const shown = Math.max(0, Math.min(100, percent))
-  const offset = circumference - (shown / 100) * circumference
+/** Dias desde hoy hasta la fecha proyectada; negativo si ya paso. */
+const daysUntil = (iso: string) => Math.round((new Date(iso).getTime() - Date.now()) / 86_400_000)
+
+/** La fecha sugerida del proximo cambio. */
+function nextNote({ projection, status }: MaintenanceData): string {
+  if (!projection) return `cada ${miles(status.intervalMiles)}`
+  return daysUntil(projection.date) < 0
+    ? `a tu ritmo tocaba el ${day(projection.date)}`
+    : `fecha sugerida: ${day(projection.date)}`
+}
+
+/** La frase bajo "Faltan": cuanto tiempo es eso, o desde cuando se debe. */
+function dueNote({ projection, status }: MaintenanceData): string {
+  if (!projection) return status.milesRemaining >= 0 ? 'millas por recorrer' : 'millas de más'
+  const days = daysUntil(projection.date)
+  if (status.milesRemaining < 0) {
+    return days < 0 ? `debió hacerse hace unos ${-days} días` : 'debió hacerse ya'
+  }
+  if (days <= 0) return 'a tu ritmo, ya toca'
+  return `a tu ritmo, unos ${days} ${days === 1 ? 'día' : 'días'}`
+}
+
+/**
+ * Del ultimo cambio al proximo, con la lectura actual marcada. Responde de un
+ * vistazo a "cuanto llevo" sin tener que restar.
+ */
+function ProgressBar({
+  data,
+  barClass,
+  estimatedPercent,
+}: Readonly<{ data: MaintenanceData; barClass: string; estimatedPercent: number | null }>) {
+  const { status, baseline } = data
+  const shown = Math.max(0, Math.min(100, status.percentUsed))
+  const ghost = estimatedPercent == null ? null : Math.max(shown, Math.min(100, estimatedPercent))
 
   return (
-    <div className="relative shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#E5E7EB" strokeWidth={stroke} />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke={color}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          style={{ transition: 'stroke-dashoffset .5s ease' }}
+    <div className="mt-6">
+      <div
+        className="relative h-3 overflow-hidden rounded-full bg-white ring-1 ring-gray-200"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(status.percentUsed)}
+        aria-label="Intervalo de aceite consumido"
+      >
+        {/* Lo estimado desde la ultima lectura, rayado: no es una lectura. */}
+        {ghost != null && (
+          <div
+            className={`absolute inset-y-0 left-0 rounded-full ${barClass} opacity-30`}
+            style={{
+              width: `${ghost}%`,
+              backgroundImage:
+                'repeating-linear-gradient(45deg, rgba(255,255,255,.7) 0 4px, transparent 4px 8px)',
+            }}
+            aria-hidden="true"
+          />
+        )}
+        <div
+          className={`relative h-full rounded-full ${barClass} transition-[width] duration-500`}
+          style={{ width: `${shown}%` }}
         />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-3xl font-bold text-[#0D2942]">{Math.round(percent)}%</span>
-        <span className="text-xs font-medium text-gray-500">
-          {level === 'overdue' ? 'excedido' : 'del intervalo'}
+      </div>
+      <div className="mt-2 flex justify-between gap-3 text-xs text-gray-600">
+        <span>
+          {status.isBaseline ? (
+            <>Salida del taller · {miles(baseline.odometer)}</>
+          ) : (
+            <>
+              Último cambio · {miles(status.lastOdometer)}
+              {status.lastDate ? ` · ${serviceDay(status.lastDate)}` : ''}
+            </>
+          )}
+        </span>
+        <span className="text-right font-medium text-gray-700">
+          {miles(status.milesSinceLast)} recorridas de {miles(status.intervalMiles)}
         </span>
       </div>
     </div>
   )
 }
 
-/** Cuanto se estiro o se adelanto un cambio frente al estandar. */
+/**
+ * La lectura envejece rapido: a mas de cien millas al dia, tres semanas sin
+ * actualizarla son dos mil millas que la pantalla no ve. Se dice, con la
+ * estimacion marcada como tal, y se ofrece corregirla.
+ */
+function StaleReading({
+  data,
+  onUpdateMileage,
+}: Readonly<{ data: MaintenanceData; onUpdateMileage?: () => void }>) {
+  const { estimate, status } = data
+  if (!estimate?.isEstimate || estimate.daysSinceReading < STALE_DAYS) return null
+
+  const days = Math.floor(estimate.daysSinceReading)
+  const remaining = status.nextDueOdometer - estimate.odometer
+  const consequence =
+    remaining < 0
+      ? `Si es así, el cambio ya se habría pasado por unas ${miles(-remaining)}.`
+      : remaining < status.milesRemaining
+        ? `Si es así, faltarían unas ${miles(remaining)} para el cambio.`
+        : ''
+
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-white/80 p-3 text-sm text-gray-700 ring-1 ring-amber-200">
+      <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+      <p className="min-w-0 flex-1">
+        La lectura es de hace <strong>{days} días</strong>. A tu ritmo, hoy el odómetro rondaría{' '}
+        <strong>~{miles(estimate.odometer)}</strong>. {consequence}
+      </p>
+      {onUpdateMileage && (
+        <button
+          type="button"
+          onClick={onUpdateMileage}
+          className="rounded-lg bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 transition hover:bg-amber-200"
+        >
+          Poner la lectura de hoy
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Historial agrupado por años, como una linea de tiempo. */
+function Timeline({
+  data,
+  onDeleteRecord,
+}: Readonly<{ data: MaintenanceData; onDeleteRecord?: (id: string) => void }>) {
+  const { timeline, baseline } = data
+  const years = new Map<number, MaintenanceData['timeline']>()
+  for (const entry of timeline) {
+    const y = new Date(entry.record.date).getUTCFullYear()
+    years.set(y, [...(years.get(y) ?? []), entry])
+  }
+
+  return (
+    <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+      <div className="flex items-center gap-2">
+        <History className="h-5 w-5 text-[#0077C5]" />
+        <h3 className="font-semibold text-[#0D2942]">Historial de servicios</h3>
+        {timeline.length > 0 && (
+          <span className="ml-auto rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-600">
+            {timeline.length}
+          </span>
+        )}
+      </div>
+
+      {timeline.length === 0 ? (
+        <div className="mt-4 rounded-xl border border-dashed border-gray-300 bg-gray-50 p-8 text-center">
+          <Wrench className="mx-auto h-8 w-8 text-gray-400" />
+          <p className="mt-2 text-sm font-medium text-[#0D2942]">Aún no hay servicios</p>
+          <p className="mt-1 text-sm text-gray-600">
+            El control cuenta desde la salida del taller, con el odómetro en{' '}
+            {miles(baseline.odometer)}. Registra el primero cuando lo hagas.
+          </p>
+        </div>
+      ) : (
+        <div className="mt-4 space-y-5">
+          {[...years.entries()].map(([year, entries]) => (
+            <div key={year}>
+              <p className="mb-2 text-sm font-bold text-[#0D2942]">{year}</p>
+              <ol className="relative space-y-3 border-l-2 border-gray-200 pl-5">
+                {entries.map((e) => (
+                  <li key={e.record.id} className="relative">
+                    <span
+                      className="absolute -left-[27px] top-3 h-3 w-3 rounded-full bg-[#2CA01C] ring-4 ring-white"
+                      aria-hidden="true"
+                    />
+                    <div className="flex flex-wrap items-start gap-3 rounded-xl bg-gray-50 px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-gray-500">
+                          {longDay(e.record.date)} · {miles(e.record.odometer)}
+                        </p>
+                        <p className="mt-0.5 text-sm font-semibold text-[#0D2942]">
+                          {e.types.map((t) => SERVICE_LABEL[t]).join(' · ')}
+                        </p>
+                        {(e.record.vendor || e.record.oilType) && (
+                          <p className="mt-0.5 text-xs text-gray-600">
+                            {[e.record.vendor, e.record.oilType].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                        {e.oil && (
+                          <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-600">
+                            {miles(e.oil.milesSincePrevious)} desde el cambio anterior
+                            <IntervalBadge vsInterval={e.oil.vsInterval} />
+                          </p>
+                        )}
+                        {e.record.notes && (
+                          <p className="mt-1 text-xs italic text-gray-500">{e.record.notes}</p>
+                        )}
+                        {e.record.photoUrl && /^https?:\/\//i.test(e.record.photoUrl) && (
+                          <a
+                            href={e.record.photoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1 inline-block text-xs font-medium text-[#0077C5] hover:underline"
+                          >
+                            Ver factura o foto
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        {e.record.cost != null && (
+                          <span className="text-sm font-bold text-[#0D2942]">
+                            {money(e.record.cost)}
+                          </span>
+                        )}
+                        {onDeleteRecord && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteRecord(e.record.id)}
+                            aria-label="Borrar este servicio"
+                            className="rounded p-1.5 text-gray-400 transition hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/**
+ * El motor de reemplazo, plegado.
+ *
+ * Es cierto y hace falta para entender las millas del motor, pero no es lo
+ * que se viene a mirar: abierto de entrada, tapaba el dato importante.
+ */
+function EngineDetails({ data }: Readonly<{ data: MaintenanceData }>) {
+  const { baseline, status } = data
+  if (baseline.source !== 'improvement') return null
+
+  return (
+    <details className="group rounded-2xl border border-gray-200 bg-white shadow-sm">
+      <summary className="flex cursor-pointer list-none items-center gap-2 p-5 [&::-webkit-details-marker]:hidden">
+        <Wrench className="h-5 w-5 text-[#0077C5]" />
+        <span className="font-semibold text-[#0D2942]">Motor de reemplazo</span>
+        <span className="text-sm text-gray-500">· lleva {miles(status.engineMilesNow)}</span>
+        <ChevronDown className="ml-auto h-4 w-4 text-gray-400 transition group-open:rotate-180" />
+      </summary>
+      <div className="space-y-3 border-t border-gray-100 p-5 pt-4 text-sm text-gray-700">
+        <p>
+          El motor se cambió{baseline.date ? ` el ${serviceDay(baseline.date)}` : ''} con el
+          odómetro en {miles(baseline.odometer)}, y el nuevo ya traía{' '}
+          {miles(baseline.engineMiles)}. Por eso el motor y el odómetro no marcan lo mismo.
+        </p>
+        <p>
+          No hace falta hacer cuentas: <strong>apunta siempre lo que marca el odómetro</strong> y
+          las millas del motor se calculan solas.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Tile label="Motor hoy" value={miles(status.engineMilesNow)} />
+          <Tile
+            label={status.milesRemaining < 0 ? 'Motor cuando tocaba' : 'Motor en el próximo cambio'}
+            value={miles(status.engineMilesAtNextChange)}
+          />
+        </div>
+      </div>
+    </details>
+  )
+}
+
+/** Cuanto se estiro o se adelanto un cambio frente al intervalo. */
 function IntervalBadge({ vsInterval }: Readonly<{ vsInterval: number }>) {
   if (Math.abs(vsInterval) < 250) {
     return (
-      <span className="rounded-full bg-green-100 px-2.5 py-1 text-xs font-medium text-green-800">
-        en punto
+      <span className="rounded-full bg-green-100 px-2 py-0.5 font-medium text-green-800">
+        a tiempo
       </span>
     )
   }
   if (vsInterval > 0) {
     return (
-      <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-800">
-        +{miles(vsInterval)} de más
+      <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800">
+        {miles(vsInterval)} tarde
       </span>
     )
   }
   return (
-    <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-medium text-blue-800">
+    <span className="rounded-full bg-blue-100 px-2 py-0.5 font-medium text-blue-800">
       {miles(Math.abs(vsInterval))} antes
     </span>
   )
 }
 
-function Stat({
+function BigNumber({
   label,
   value,
   note,
-  highlight,
-}: Readonly<{ label: string; value: string; note?: string; highlight?: boolean }>) {
+  tone,
+  hero,
+}: Readonly<{ label: string; value: string; note?: string; tone?: string; hero?: boolean }>) {
   return (
-    <div className={highlight ? 'rounded-lg bg-blue-50 p-3' : 'p-3'}>
-      <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</p>
-      <p className="mt-1 text-xl font-bold text-[#0D2942]">{value}</p>
+    <div
+      className={`min-w-0 rounded-xl bg-white/80 p-3 ring-1 ring-gray-100 sm:p-4 ${
+        hero ? 'order-first col-span-2 sm:order-none sm:col-span-1' : ''
+      }`}
+    >
+      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</p>
+      <p
+        className={`mt-1 font-bold sm:text-3xl ${hero ? 'text-3xl' : 'text-xl'} ${tone ?? 'text-[#0D2942]'}`}
+      >
+        {value}
+      </p>
       {note && <p className="mt-0.5 text-xs text-gray-500">{note}</p>}
     </div>
   )
 }
 
-function Panel({
+function Tile({
   label,
   value,
   note,
-  warn,
   action,
 }: Readonly<{
   label: string
   value: string
   note?: string
-  warn?: boolean
   action?: { label: string; onClick: () => void } | false
 }>) {
   return (
@@ -453,10 +697,8 @@ function Panel({
           </button>
         )}
       </div>
-      <p className="mt-1 text-2xl font-bold text-[#0D2942]">{value}</p>
-      {note && (
-        <p className={`mt-0.5 text-xs ${warn ? 'text-amber-700' : 'text-gray-500'}`}>{note}</p>
-      )}
+      <p className="mt-1 text-xl font-bold text-[#0D2942]">{value}</p>
+      {note && <p className="mt-0.5 text-xs text-gray-500">{note}</p>}
     </div>
   )
 }

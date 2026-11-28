@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { formatNumberInput, parseNumberInput, type NumberKind } from '@/lib/number-input'
 
 /**
  * Formulario modal generico de la seccion de vehiculos.
@@ -19,7 +20,15 @@ export interface Field {
   hint?: string
   /** Valor con el que aparece el campo relleno al abrirse. */
   defaultValue?: string | number
+  /**
+   * Como leer un campo numerico. Por defecto `decimal`; las millas van como
+   * `integer` y el dinero como `amount`, para que "147.701" y "186,48" se
+   * entiendan como se escriben en español.
+   */
+  numberKind?: NumberKind
 }
+
+const kindOf = (f: Field): NumberKind => f.numberKind ?? 'decimal'
 
 export function FormModal({
   title,
@@ -34,16 +43,25 @@ export function FormModal({
   fields: Field[]
   submitLabel?: string
   onCancel: () => void
-  onSubmit: (values: Record<string, string | number>) => void | Promise<void>
+  /**
+   * Si devuelve un texto, es el error y se muestra dentro del formulario: el
+   * aviso de la pagina queda tapado por el propio modal.
+   */
+  onSubmit: (values: Record<string, string | number>) => void | string | null | Promise<void | string | null>
 }>) {
   const [values, setValues] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {}
     for (const f of fields) {
-      if (f.defaultValue != null) init[f.name] = String(f.defaultValue)
+      if (f.defaultValue == null) continue
+      init[f.name] =
+        f.type === 'number' && typeof f.defaultValue === 'number'
+          ? formatNumberInput(f.defaultValue, kindOf(f))
+          : String(f.defaultValue)
     }
     return init
   })
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   // Los inputs siempre devuelven string. Los campos numericos se convierten
   // aqui porque no todas las rutas destino hacen la conversion, y mandar
@@ -53,12 +71,22 @@ export function FormModal({
     for (const f of fields) {
       const raw = values[f.name]
       if (raw == null || raw.trim() === '') continue
-      out[f.name] = f.type === 'number' ? Number(raw) : raw
+      if (f.type === 'number') {
+        const n = parseNumberInput(raw, kindOf(f))
+        if (n != null) out[f.name] = n
+      } else {
+        out[f.name] = raw
+      }
     }
     return out
   }
 
-  const faltan = fields.filter((f) => f.required && !values[f.name]?.trim())
+  const invalido = (f: Field) =>
+    f.type === 'number' &&
+    !!values[f.name]?.trim() &&
+    parseNumberInput(values[f.name], kindOf(f)) == null
+
+  const faltan = fields.filter((f) => (f.required && !values[f.name]?.trim()) || invalido(f))
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -67,7 +95,7 @@ export function FormModal({
         <p className="mt-1 text-sm text-gray-600">{hint}</p>
 
         <div className="mt-5 space-y-4">
-          {fields.map((f) => (
+          {fields.map((f, i) => (
             <div key={f.name}>
               <label className="block text-sm font-medium text-gray-700" htmlFor={`fm-${f.name}`}>
                 {f.label}
@@ -84,18 +112,42 @@ export function FormModal({
               ) : (
                 <input
                   id={`fm-${f.name}`}
-                  type={f.type ?? 'text'}
-                  step={f.type === 'number' ? 'any' : undefined}
+                  autoFocus={i === 0}
+                  // Los numeros van en un campo de texto: el de tipo number
+                  // leeria "147.701" como 147,701.
+                  type={f.type === 'number' ? 'text' : (f.type ?? 'text')}
+                  inputMode={
+                    f.type === 'number'
+                      ? kindOf(f) === 'integer'
+                        ? 'numeric'
+                        : 'decimal'
+                      : undefined
+                  }
+                  autoComplete={f.type === 'number' ? 'off' : undefined}
+                  aria-invalid={invalido(f) || undefined}
                   placeholder={f.placeholder}
                   value={values[f.name] ?? ''}
                   onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
                   className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#2CA01C] focus:outline-none focus:ring-1 focus:ring-[#2CA01C]"
                 />
               )}
-              {f.hint && <p className="mt-1 text-xs text-gray-500">{f.hint}</p>}
+              {invalido(f) ? (
+                <p className="mt-1 text-xs text-red-600">
+                  No es un número. Escribe solo cifras, por ejemplo{' '}
+                  {kindOf(f) === 'integer' ? '147.701' : '186,48'}.
+                </p>
+              ) : (
+                f.hint && <p className="mt-1 text-xs text-gray-500">{f.hint}</p>
+              )}
             </div>
           ))}
         </div>
+
+        {error && (
+          <p role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            {error}
+          </p>
+        )}
 
         <div className="mt-6 flex justify-end gap-3">
           <button
@@ -110,8 +162,10 @@ export function FormModal({
             disabled={faltan.length > 0 || saving}
             onClick={async () => {
               setSaving(true)
-              await onSubmit(coerce())
+              setError(null)
+              const result = await onSubmit(coerce())
               setSaving(false)
+              if (typeof result === 'string') setError(result)
             }}
             className="rounded-lg bg-[#2CA01C] px-4 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#108000] disabled:cursor-not-allowed disabled:opacity-50"
           >

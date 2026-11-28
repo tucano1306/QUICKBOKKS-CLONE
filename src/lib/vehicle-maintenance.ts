@@ -40,11 +40,72 @@ export interface ServiceRecord {
   id: string;
   date: Date;
   odometer: number;
+  /**
+   * Codigos de servicio separados por comas ("OIL_CHANGE,TIRE_ROTATION").
+   * Vacio cuenta como cambio de aceite: antes no habia otro tipo.
+   */
+  type?: string | null;
   cost?: number | null;
   vendor?: string | null;
   oilType?: string | null;
   notes?: string | null;
   photoUrl?: string | null;
+}
+
+// ------------------------------------------------------- tipos de servicio
+
+/**
+ * Lo que se le puede hacer al vehiculo en una visita al taller.
+ *
+ * Una visita puede llevar varios (aceite y rotacion de neumaticos, por
+ * ejemplo), y se guardan juntos en el mismo registro. Solo el cambio de aceite
+ * reinicia el contador del intervalo: un filtro de aire no renueva el aceite.
+ */
+export const SERVICE_TYPES = [
+  'OIL_CHANGE',
+  'OIL_FILTER',
+  'AIR_FILTER',
+  'TIRE_ROTATION',
+  'BRAKES',
+  'OTHER',
+] as const;
+
+export type ServiceType = (typeof SERVICE_TYPES)[number];
+
+export const SERVICE_TYPE_LABEL: Record<ServiceType, string> = {
+  OIL_CHANGE: 'Cambio de aceite',
+  OIL_FILTER: 'Filtro de aceite',
+  AIR_FILTER: 'Filtro de aire',
+  TIRE_ROTATION: 'Rotación de neumáticos',
+  BRAKES: 'Frenos',
+  OTHER: 'Otro',
+};
+
+/** Los tipos de un registro, en el orden canonico y sin repetir. */
+export function parseServiceTypes(raw: string | null | undefined): ServiceType[] {
+  if (raw == null || raw.trim() === '') return ['OIL_CHANGE'];
+  const found = new Set(raw.split(',').map((t) => t.trim().toUpperCase()));
+  const out = SERVICE_TYPES.filter((t) => found.has(t));
+  return out.length > 0 ? out : ['OTHER'];
+}
+
+/**
+ * Lo que llega del formulario, listo para guardar. Null si no trae ningun tipo
+ * conocido: mejor rechazarlo que guardar un "Otro" que nadie eligio.
+ */
+export function serializeServiceTypes(input: unknown): string | null {
+  let list: unknown[] = [];
+  if (Array.isArray(input)) list = input;
+  else if (typeof input === 'string') list = input.split(',');
+  const found = new Set(
+    list.filter((t): t is string => typeof t === 'string').map((t) => t.trim().toUpperCase())
+  );
+  const out = SERVICE_TYPES.filter((t) => found.has(t));
+  return out.length > 0 ? out.join(',') : null;
+}
+
+export function isOilChange(record: Pick<ServiceRecord, 'type'>): boolean {
+  return parseServiceTypes(record.type).includes('OIL_CHANGE');
 }
 
 export type ServiceLevel = 'ok' | 'soon' | 'due' | 'overdue';
@@ -89,9 +150,9 @@ export function oilChangeStatus(input: OilChangeInput): OilChangeStatus {
       ? input.intervalMiles
       : DEFAULT_OIL_CHANGE_INTERVAL;
 
-  // El ultimo por odometro, no por fecha: un registro tardio de un cambio
-  // viejo no debe adelantar el contador.
-  const sorted = [...input.records].sort((a, b) => a.odometer - b.odometer);
+  // Solo el aceite reinicia el contador. Y el ultimo por odometro, no por
+  // fecha: un registro tardio de un cambio viejo no debe adelantar el contador.
+  const sorted = input.records.filter(isOilChange).sort((a, b) => a.odometer - b.odometer);
   const last = sorted.length > 0 ? sorted[sorted.length - 1] : null;
 
   const lastOdometer = last ? last.odometer : input.baseline.odometer;
@@ -145,7 +206,7 @@ export function serviceHistory(
   baseline: EngineBaseline,
   intervalMiles: number = DEFAULT_OIL_CHANGE_INTERVAL
 ): ServiceInterval[] {
-  const sorted = [...records].sort((a, b) => a.odometer - b.odometer);
+  const sorted = records.filter(isOilChange).sort((a, b) => a.odometer - b.odometer);
 
   const out = sorted.map((record, i) => {
     const previous = i === 0 ? baseline.odometer : sorted[i - 1].odometer;
@@ -159,6 +220,78 @@ export function serviceHistory(
   });
 
   return out.reverse();
+}
+
+/** Una visita al taller tal como se pinta en el historial. */
+export interface TimelineEntry {
+  record: ServiceRecord;
+  types: ServiceType[];
+  /** Solo en los cambios de aceite: lo que se cumplio del intervalo. */
+  oil: { milesSincePrevious: number; vsInterval: number } | null;
+  engineMiles: number;
+}
+
+/**
+ * Todas las visitas, la mas reciente primero.
+ *
+ * Por fecha y no por odometro: es lo que se lee como linea de tiempo. Los
+ * cambios de aceite llevan ademas cuanto se cumplio del intervalo.
+ */
+export function serviceTimeline(
+  records: ServiceRecord[],
+  baseline: EngineBaseline,
+  intervalMiles: number = DEFAULT_OIL_CHANGE_INTERVAL
+): TimelineEntry[] {
+  const oil = new Map(
+    serviceHistory(records, baseline, intervalMiles).map((h) => [h.record.id, h])
+  );
+
+  return [...records]
+    .sort((a, b) => b.date.getTime() - a.date.getTime() || b.odometer - a.odometer)
+    .map((record) => {
+      const h = oil.get(record.id);
+      return {
+        record,
+        types: parseServiceTypes(record.type),
+        oil: h ? { milesSincePrevious: h.milesSincePrevious, vsInterval: h.vsInterval } : null,
+        engineMiles: engineMilesAt(record.odometer, baseline),
+      };
+    });
+}
+
+/** Lo que se ha gastado en el vehiculo, para el resumen del año. */
+export interface ServiceStats {
+  year: number;
+  spentThisYear: number;
+  servicesThisYear: number;
+  oilChangesThisYear: number;
+  /** Media de los cambios de aceite con coste, de siempre. Null si ninguno lo tiene. */
+  averageOilChangeCost: number | null;
+}
+
+const costOf = (r: ServiceRecord) => (r.cost != null && r.cost > 0 ? r.cost : 0);
+
+/**
+ * Gasto y frecuencia del año en curso.
+ *
+ * El año va en UTC porque las fechas se guardan como dia sin hora (medianoche
+ * UTC): en hora local, el servicio del 1 de enero caeria en el año anterior.
+ */
+export function serviceStats(records: ServiceRecord[], asOf: Date): ServiceStats {
+  const year = asOf.getUTCFullYear();
+  const thisYear = records.filter((r) => r.date.getUTCFullYear() === year);
+  const oilWithCost = records.filter((r) => isOilChange(r) && costOf(r) > 0);
+
+  return {
+    year,
+    spentThisYear: thisYear.reduce((sum, r) => sum + costOf(r), 0),
+    servicesThisYear: thisYear.length,
+    oilChangesThisYear: thisYear.filter(isOilChange).length,
+    averageOilChangeCost:
+      oilWithCost.length > 0
+        ? oilWithCost.reduce((sum, r) => sum + costOf(r), 0) / oilWithCost.length
+        : null,
+  };
 }
 
 /** Media de millas entre cambios. Null si aun no hay ninguno. */
@@ -332,8 +465,16 @@ export function checkOdometerReading(input: {
   lastKnownDate?: Date | null;
   /** Fecha de la lectura nueva. */
   readingDate: Date;
-  /** La lectura mas alta ya registrada en un servicio. */
+  /**
+   * La lectura mas alta de los servicios anteriores o del mismo dia. Sin
+   * fecha que comparar, la de todos.
+   */
   highestServiceOdometer?: number | null;
+  /**
+   * El servicio posterior a la fecha de la lectura con el odometro mas bajo,
+   * si lo hay. Un servicio apuntado tarde no puede marcar mas que el siguiente.
+   */
+  nextService?: { odometer: number; date: Date } | null;
 }): OdometerCheck {
   const { reading } = input;
 
@@ -350,10 +491,19 @@ export function checkOdometerReading(input: {
 
   // El odometro no retrocede: una lectura por debajo de un servicio ya
   // registrado es imposible, no una correccion.
+  // Se repite lo que llego porque el fallo tipico es que el numero no llego
+  // como se tecleo: "147.701" leido como 147,701.
   if (input.highestServiceOdometer != null && reading < input.highestServiceOdometer) {
     return {
       ok: false,
-      reason: `Ya hay un servicio registrado con el odómetro en ${Math.round(input.highestServiceOdometer).toLocaleString('es')} mi, y el odómetro no retrocede.`,
+      reason: `Llegó ${Math.round(reading).toLocaleString('es')} mi, pero ya hay un servicio registrado con el odómetro en ${Math.round(input.highestServiceOdometer).toLocaleString('es')} mi y el odómetro no retrocede. Revisa que no falte ningún dígito.`,
+    };
+  }
+
+  if (input.nextService && reading > input.nextService.odometer) {
+    return {
+      ok: false,
+      reason: `El servicio del ${input.nextService.date.toLocaleDateString('es', { timeZone: 'UTC' })} ya marcaba ${Math.round(input.nextService.odometer).toLocaleString('es')} mi; uno anterior no puede marcar más. Revisa la fecha o la lectura.`,
     };
   }
 
