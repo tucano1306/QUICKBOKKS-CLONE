@@ -37,12 +37,18 @@ export function FormModal({
   submitLabel = 'Guardar',
   onCancel,
   onSubmit,
+  danger,
 }: Readonly<{
   title: string
   hint: string
   fields: Field[]
   submitLabel?: string
   onCancel: () => void
+  /**
+   * Una accion destructiva, apartada a la izquierda: "Borrar esta mejora".
+   * Quien la pasa se encarga de pedir confirmacion.
+   */
+  danger?: { label: string; onClick: () => void }
   /**
    * Si devuelve un texto, es el error y se muestra dentro del formulario: el
    * aviso de la pagina queda tapado por el propio modal.
@@ -149,7 +155,17 @@ export function FormModal({
           </p>
         )}
 
-        <div className="mt-6 flex justify-end gap-3">
+        <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
+          {danger && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={danger.onClick}
+              className="mr-auto text-sm font-medium text-red-600 hover:text-red-800 hover:underline disabled:opacity-50"
+            >
+              {danger.label}
+            </button>
+          )}
           <button
             type="button"
             onClick={onCancel}
@@ -175,4 +191,22 @@ export function FormModal({
       </div>
     </div>
   )
+}
+
+/**
+ * Los valores del formulario mas un null por cada campo que venia relleno y
+ * se dejo vacio.
+ *
+ * El formulario omite los campos vacios, y la API entiende "no vino" como
+ * "no lo toques": sin esto, vaciar un dato para borrarlo no hacia nada.
+ */
+export function withClearedFields(
+  values: Record<string, string | number>,
+  fields: Field[]
+): Record<string, string | number | null> {
+  const out: Record<string, string | number | null> = { ...values }
+  for (const f of fields) {
+    if (f.defaultValue != null && f.defaultValue !== '' && !(f.name in values)) out[f.name] = null
+  }
+  return out
 }

@@ -91,43 +91,78 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'No tienes acceso a esta empresa' }, { status: 403 });
     }
 
-    // Generar número de activo
-    const lastAsset = await prisma.asset.findFirst({
-      orderBy: { assetNumber: 'desc' },
-    });
-
-    let nextNumber = 1;
-    if (lastAsset) {
-      const lastNumber = Number.parseInt(lastAsset.assetNumber.replace('ASSET-', ''));
-      nextNumber = lastNumber + 1;
+    // Lo minimo para que el vehiculo tenga sentido. Antes entraba cualquier
+    // cosa: un precio vacio llegaba como NaN y Prisma lo rechazaba con un 500.
+    const nombre = typeof name === 'string' ? name.trim() : '';
+    if (!nombre) {
+      return NextResponse.json({ error: 'Ponle un nombre al vehículo' }, { status: 400 });
+    }
+    const price = Number(purchasePrice);
+    if (!Number.isFinite(price) || price <= 0) {
+      return NextResponse.json({ error: 'El precio de compra tiene que ser mayor que cero' }, { status: 400 });
+    }
+    const bought = new Date(purchaseDate);
+    if (!purchaseDate || Number.isNaN(bought.getTime())) {
+      return NextResponse.json({ error: 'La fecha de compra no es válida' }, { status: 400 });
+    }
+    if (bought.getTime() > Date.now() + 36 * 60 * 60 * 1000) {
+      return NextResponse.json({ error: 'La fecha de compra está en el futuro' }, { status: 400 });
+    }
+    const intOrNull = (v: unknown) =>
+      v != null && v !== '' && Number.isFinite(Number(v)) ? Math.round(Number(v)) : null;
+    const startMiles = intOrNull(purchaseMileage);
+    const nowMiles = intOrNull(currentMileage) ?? startMiles;
+    if (startMiles != null && nowMiles != null && nowMiles < startMiles) {
+      return NextResponse.json(
+        { error: 'El odómetro de hoy no puede ser menor que el de la compra' },
+        { status: 400 }
+      );
+    }
+    const year = intOrNull(yearModel);
+    if (year != null && (year < 1900 || year > new Date().getFullYear() + 1)) {
+      return NextResponse.json({ error: `${year} no es un año de modelo válido` }, { status: 400 });
+    }
+    const salvage = Number(salvageValue) || 0;
+    if (salvage < 0 || salvage >= price) {
+      return NextResponse.json(
+        { error: 'El valor residual tiene que estar entre 0 y el precio de compra' },
+        { status: 400 }
+      );
     }
 
+    // Numero de activo: el mayor que haya mas uno. Ordenar el texto ponia
+    // "ASSET-9" por delante de "ASSET-10" y repetia numeros.
+    const numbers = await prisma.asset.findMany({
+      where: { assetNumber: { startsWith: 'ASSET-' } },
+      select: { assetNumber: true },
+    });
+    const nextNumber =
+      numbers.reduce((max, a) => Math.max(max, Number.parseInt(a.assetNumber.slice(6), 10) || 0), 0) + 1;
     const assetNumber = `ASSET-${nextNumber}`;
-    const bookValue = purchasePrice;
 
     const asset = await prisma.asset.create({
       data: {
         assetNumber,
-        name,
-        description,
-        category,
-        purchaseDate: new Date(purchaseDate),
-        purchasePrice,
-        salvageValue: salvageValue || 0,
-        usefulLife,
-        depreciationMethod,
+        name: nombre,
+        description: description || null,
+        category: category || 'VEHICLE',
+        purchaseDate: bought,
+        purchasePrice: price,
+        salvageValue: salvage,
+        usefulLife: intOrNull(usefulLife) ?? 5,
+        depreciationMethod: depreciationMethod || undefined,
         accountId,
         locationId,
         costCenterId,
         companyId,
-        bookValue,
+        bookValue: price,
         // Campos de millas
-        currentMileage: currentMileage || null,
-        purchaseMileage: purchaseMileage || null,
-        estimatedLifetimeMiles: estimatedLifetimeMiles || null,
-        lastMileageUpdate: currentMileage ? new Date() : null,
-        yearModel: yearModel || null,
-        vin: vin || null,
+        currentMileage: nowMiles,
+        purchaseMileage: startMiles,
+        estimatedLifetimeMiles: intOrNull(estimatedLifetimeMiles),
+        lastMileageUpdate: nowMiles != null ? new Date() : null,
+        yearModel: year,
+        vin: typeof vin === 'string' && vin.trim() ? vin.trim().toUpperCase() : null,
       },
       include: {
         costCenter: true,

@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { AlertCircle, CheckCircle, Gauge, Plus } from 'lucide-react'
+import { AlertCircle, Car, CheckCircle, Gauge, Plus } from 'lucide-react'
 import { useCompany } from '@/contexts/CompanyContext'
 import CompanyTabsLayout from '@/components/layout/company-tabs-layout'
 import {
@@ -25,7 +26,7 @@ import { ServiceFormModal } from '@/components/vehicles/service-form-modal'
  * pantalla no calcula millas.
  */
 
-type Modal = 'service' | 'interval' | 'mileage' | null
+type Modal = 'service' | 'service-edit' | 'interval' | 'mileage' | null
 
 interface OtherCompany {
   id: string
@@ -43,6 +44,8 @@ export default function MileageControlPage() {
   const [loading, setLoading] = useState(true)
   const [modal, setModal] = useState<Modal>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
+  /** El servicio que se esta corrigiendo. */
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   const fetchData = useCallback(async () => {
@@ -85,7 +88,7 @@ export default function MileageControlPage() {
    */
   const submit = async (
     url: string,
-    method: 'POST' | 'PUT' | 'DELETE',
+    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     body: Record<string, unknown> | null,
     ok: string
   ): Promise<string | null> => {
@@ -110,10 +113,12 @@ export default function MileageControlPage() {
 
   const active = vehicles.find((v) => v.asset.id === activeId) ?? vehicles[0]
 
-  const open = (m: Modal, assetId: string) => {
+  const open = (m: Modal, assetId: string, editing: string | null = null) => {
     setActiveId(assetId)
+    setEditingId(editing)
     setModal(m)
   }
+  const editingRecord = active?.timeline.find((e) => e.record.id === editingId)?.record
 
   // Desde "Registrar mantenimiento" en Valor del vehiculo se llega con
   // ?registrar=1: el formulario se abre solo, una vez, y el parametro se quita
@@ -145,14 +150,24 @@ export default function MileageControlPage() {
   return (
     <CompanyTabsLayout>
       <div className="mx-auto max-w-5xl space-y-6 p-4 pb-28 sm:p-6 sm:pb-28">
-        <header className="flex items-center gap-3">
-          <span className="rounded-xl bg-green-100 p-2.5">
-            <Gauge className="h-6 w-6 text-[#2CA01C]" />
-          </span>
-          <div>
-            <h1 className="text-2xl font-bold text-[#0D2942] sm:text-3xl">Control de millas</h1>
-            <p className="text-sm text-gray-600">Cambios de aceite y mantenimiento del vehículo</p>
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="rounded-xl bg-green-100 p-2.5">
+              <Gauge className="h-6 w-6 text-[#2CA01C]" />
+            </span>
+            <div>
+              <h1 className="text-2xl font-bold text-[#0D2942] sm:text-3xl">Control de millas</h1>
+              <p className="text-sm text-gray-600">Cambios de aceite y mantenimiento del vehículo</p>
+            </div>
           </div>
+          {/* El alta vive en Valor del vehiculo, que pide los datos de la compra. */}
+          <Link
+            href="/company/accounting/depreciation?nuevo=1"
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-[#0D2942] shadow-sm transition hover:bg-gray-50"
+          >
+            <Car className="h-4 w-4" />
+            Agregar vehículo
+          </Link>
         </header>
 
         {message && (
@@ -213,9 +228,18 @@ export default function MileageControlPage() {
                 </div>
               </>
             ) : (
-              <p className="mt-1 text-sm text-gray-600">
-                Los vehículos se dan de alta como activos de categoría VEHICLE.
-              </p>
+              <>
+                <p className="mt-1 text-sm text-gray-600">
+                  Da de alta el primero con su precio y su fecha de compra.
+                </p>
+                <Link
+                  href="/company/accounting/depreciation?nuevo=1"
+                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#2CA01C] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#248016]"
+                >
+                  <Plus className="h-4 w-4" />
+                  Agregar vehículo
+                </Link>
+              </>
             )}
           </div>
         ) : (
@@ -227,6 +251,7 @@ export default function MileageControlPage() {
               onEditInterval={() => open('interval', v.asset.id)}
               onUpdateMileage={() => open('mileage', v.asset.id)}
               onDeleteRecord={borrar}
+              onEditRecord={(id) => open('service-edit', v.asset.id, id)}
             />
           ))
         )}
@@ -254,6 +279,24 @@ export default function MileageControlPage() {
                 'POST',
                 { ...payload },
                 'Servicio registrado'
+              )
+            }
+          />
+        )}
+
+        {modal === 'service-edit' && active && editingRecord && (
+          <ServiceFormModal
+            vehicles={vehicles}
+            initialAssetId={active.asset.id}
+            initial={editingRecord}
+            onCancel={() => setModal(null)}
+            onDelete={() => borrar(editingRecord.id)}
+            onSubmit={(payload) =>
+              submit(
+                '/api/accounting/vehicle-maintenance/records',
+                'PATCH',
+                { ...payload, id: editingRecord.id },
+                'Servicio corregido'
               )
             }
           />

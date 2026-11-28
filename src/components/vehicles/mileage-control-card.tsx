@@ -10,6 +10,7 @@ import {
   History,
   Plus,
   Settings2,
+  Pencil,
   Trash2,
   Wrench,
 } from 'lucide-react'
@@ -216,12 +217,15 @@ export function MileageControlCard({
   onEditInterval,
   onUpdateMileage,
   onDeleteRecord,
+  onEditRecord,
 }: Readonly<{
   data: MaintenanceData
   onAddService?: () => void
   onEditInterval?: () => void
   onUpdateMileage?: () => void
   onDeleteRecord?: (id: string) => void
+  /** Corregir un servicio ya registrado. */
+  onEditRecord?: (id: string) => void
 }>) {
   const { asset, status, stats } = data
   const v = verdict(data)
@@ -354,7 +358,7 @@ export function MileageControlCard({
         />
       </section>
 
-      <Timeline data={data} onDeleteRecord={onDeleteRecord} />
+      <Timeline data={data} onDeleteRecord={onDeleteRecord} onEditRecord={onEditRecord} />
     </div>
   )
 }
@@ -487,7 +491,12 @@ function StaleReading({
 function Timeline({
   data,
   onDeleteRecord,
-}: Readonly<{ data: MaintenanceData; onDeleteRecord?: (id: string) => void }>) {
+  onEditRecord,
+}: Readonly<{
+  data: MaintenanceData
+  onDeleteRecord?: (id: string) => void
+  onEditRecord?: (id: string) => void
+}>) {
   const { timeline, baseline } = data
   const replaced = baseline.source === 'improvement'
   const years = new Map<number, MaintenanceData['timeline']>()
@@ -571,6 +580,16 @@ function Timeline({
                           <span className="text-sm font-bold text-[#0D2942]">
                             {money(e.record.cost)}
                           </span>
+                        )}
+                        {onEditRecord && (
+                          <button
+                            type="button"
+                            onClick={() => onEditRecord(e.record.id)}
+                            aria-label="Corregir este servicio"
+                            className="rounded p-1.5 text-gray-400 transition hover:bg-blue-50 hover:text-[#0077C5]"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
                         )}
                         {onDeleteRecord && (
                           <button

@@ -103,3 +103,74 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: 'Error al borrar la mejora' }, { status: 500 })
   }
 }
+
+/**
+ * Corregir una mejora ya registrada.
+ *
+ * El motor de reemplazo vive aqui, y de el salen las millas del motor en el
+ * control de millas: un dato mal tecleado (el odometro del dia, las millas que
+ * traia) no tenia arreglo sin borrar y volver a crear. Solo se tocan los
+ * campos que llegan.
+ */
+export async function PUT(request: NextRequest) {
+  try {
+    const session = await getServerSession(authOptions)
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    }
+
+    const body = await request.json()
+    const { id } = body
+    if (!id) {
+      return NextResponse.json({ error: 'Se requiere el id de la mejora' }, { status: 400 })
+    }
+
+    const row = await prisma.assetImprovement.findUnique({ where: { id }, select: { assetId: true } })
+    if (!row) {
+      return NextResponse.json({ error: 'No encontrado' }, { status: 404 })
+    }
+    const access = await resolveAssetAccess(session.user.id, row.assetId)
+    if (access.status !== 200) {
+      return NextResponse.json(
+        { error: access.status === 404 ? 'No encontrado' : 'No tienes acceso a este activo' },
+        { status: access.status }
+      )
+    }
+
+    const has = (k: string) => k in body
+    const intOrNull = (v: unknown) =>
+      v != null && v !== '' && Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : null
+
+    if (has('label') && !String(body.label ?? '').trim()) {
+      return NextResponse.json({ error: 'La mejora necesita una descripción' }, { status: 400 })
+    }
+    if (has('cost') && !(Number(body.cost) >= 0)) {
+      return NextResponse.json({ error: 'El coste no puede ser negativo' }, { status: 400 })
+    }
+    let date: Date | undefined
+    if (has('date') && body.date) {
+      date = new Date(body.date)
+      if (Number.isNaN(date.getTime())) {
+        return NextResponse.json({ error: 'La fecha no es válida' }, { status: 400 })
+      }
+    }
+
+    const improvement = await prisma.assetImprovement.update({
+      where: { id },
+      data: {
+        ...(has('label') && { label: String(body.label).trim() }),
+        ...(date && { date }),
+        ...(has('cost') && { cost: Number(body.cost) }),
+        ...(has('addsLifetimeMiles') && { addsLifetimeMiles: intOrNull(body.addsLifetimeMiles) ?? 0 }),
+        ...(has('mileageAtImprovement') && { mileageAtImprovement: intOrNull(body.mileageAtImprovement) }),
+        ...(has('componentMiles') && { componentMiles: intOrNull(body.componentMiles) }),
+        ...(has('notes') && { notes: body.notes || null }),
+      },
+    })
+
+    return NextResponse.json(improvement)
+  } catch (error) {
+    console.error('Error corrigiendo mejora:', error)
+    return NextResponse.json({ error: 'Error al guardar la mejora' }, { status: 500 })
+  }
+}

@@ -1,6 +1,6 @@
 'use client'
 
-import { AlertTriangle, Gauge, Info, TrendingDown, Wallet, Wrench, XCircle } from 'lucide-react'
+import { AlertTriangle, Gauge, Info, Pencil, TrendingDown, Wallet, Wrench, XCircle } from 'lucide-react'
 
 /**
  * Ficha economica de un vehiculo.
@@ -42,8 +42,9 @@ export interface VehicleEconomicsData {
   market: { value: number; basis: 'appraisal' | 'estimate'; ageYears: number; vsBookValue: number
     anchor?: { date: string; value: number; mileage: number; source: string } }
   valuations: Array<{ date: string; value: number; mileage: number; source: string }>
-  improvements: Array<{ label: string; date: string; cost: number; addsLifetimeMiles: number
-    mileageAtImprovement?: number; componentMiles?: number | null }>
+  improvements: Array<{ id: string; label: string; date: string; cost: number; addsLifetimeMiles: number
+    mileageAtImprovement?: number; componentMiles?: number | null; notes?: string | null
+    storedMileageAtImprovement?: number | null }>
   loan: null | {
     lender: string | null; apr: number; termMonths: number; amountFinanced: number
     downPayment: number; reportedBalance: number | null; maturityDate: string | null
@@ -80,6 +81,7 @@ export function VehicleEconomicsCard({
   onAddImprovement,
   onEditLoan,
   onUpdateMileage,
+  onEditImprovement,
   embedded = false,
 }: {
   data: VehicleEconomicsData
@@ -87,6 +89,8 @@ export function VehicleEconomicsCard({
   onAddImprovement?: () => void
   onEditLoan?: () => void
   onUpdateMileage?: () => void
+  /** Corregir o borrar una mejora ya registrada. */
+  onEditImprovement?: (id: string) => void
   /**
    * Debajo de la ficha de valor: sin cabecera, sin avisos y sin tasaciones,
    * que ya salen arriba. Solo la parte contable y la financiacion.
@@ -159,7 +163,7 @@ export function VehicleEconomicsCard({
           }
           footer={
             esTasacion && market.anchor
-              ? `${market.anchor.source}, ${new Date(market.anchor.date).toLocaleDateString('es')}`
+              ? `${market.anchor.source}, ${new Date(market.anchor.date).toLocaleDateString('es', { timeZone: 'UTC' })}`
               : 'Sin tasación vigente. Pide una a CarMax o KBB.'
           }
         />
@@ -426,7 +430,7 @@ export function VehicleEconomicsCard({
                 <div>
                   <p className="text-sm font-medium text-[#0D2942]">{v.source}</p>
                   <p className="text-xs text-gray-500">
-                    {new Date(v.date).toLocaleDateString('es')} · {miles(v.mileage)}
+                    {new Date(v.date).toLocaleDateString('es', { timeZone: 'UTC' })} · {miles(v.mileage)}
                   </p>
                 </div>
                 <p className="text-lg font-semibold text-[#2CA01C]">{money(v.value)}</p>
@@ -450,12 +454,12 @@ export function VehicleEconomicsCard({
           </p>
         ) : (
           <div className="space-y-2">
-            {data.improvements.map((m, i) => (
-              <div key={i} className="flex items-center justify-between rounded-lg bg-gray-50 px-4 py-3">
-                <div>
+            {data.improvements.map((m) => (
+              <div key={m.id} className="flex items-center justify-between gap-3 rounded-lg bg-gray-50 px-4 py-3">
+                <div className="min-w-0">
                   <p className="text-sm font-medium text-[#0D2942]">{m.label}</p>
                   <p className="text-xs text-gray-500">
-                    {new Date(m.date).toLocaleDateString('es')}
+                    {new Date(m.date).toLocaleDateString('es', { timeZone: 'UTC' })}
                     {m.mileageAtImprovement != null && ` · odómetro ${miles(m.mileageAtImprovement)}`}
                     {m.addsLifetimeMiles > 0 && ` · +${miles(m.addsLifetimeMiles)} de vida útil`}
                   </p>
@@ -465,7 +469,20 @@ export function VehicleEconomicsCard({
                     </p>
                   )}
                 </div>
-                <p className="text-lg font-semibold text-[#0077C5]">{money(m.cost)}</p>
+                <div className="flex shrink-0 items-center gap-1">
+                  <p className="text-lg font-semibold text-[#0077C5]">{money(m.cost)}</p>
+                  {onEditImprovement && (
+                    <button
+                      type="button"
+                      onClick={() => onEditImprovement(m.id)}
+                      aria-label={`Corregir ${m.label}`}
+                      title="Corregir o borrar"
+                      className="rounded p-1.5 text-gray-400 transition hover:bg-white hover:text-[#0077C5]"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

@@ -2,12 +2,14 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { AlertCircle, Check, ChevronDown, X } from 'lucide-react'
-import { parseNumberInput } from '@/lib/number-input'
+import { formatNumberInput, parseNumberInput } from '@/lib/number-input'
+import { parseServiceTypes } from '@/lib/vehicle-maintenance'
 import {
   SERVICE_LABEL,
   miles,
   serviceDay,
   type MaintenanceData,
+  type ServiceRecordData,
   type ServiceTypeCode,
 } from '@/components/vehicles/mileage-control-card'
 
@@ -67,26 +69,43 @@ const inputClass =
 export function ServiceFormModal({
   vehicles,
   initialAssetId,
+  initial,
   onCancel,
   onSubmit,
+  onDelete,
 }: Readonly<{
   vehicles: MaintenanceData[]
   initialAssetId: string
+  /**
+   * Un servicio ya guardado, para corregirlo: un odometro o una fecha mal
+   * tecleados no tenian arreglo sin borrar el servicio y volver a crearlo.
+   */
+  initial?: ServiceRecordData
   onCancel: () => void
   /** Devuelve el error para mostrarlo dentro del formulario, o null si se guardo. */
   onSubmit: (payload: ServicePayload) => Promise<string | null>
+  /** Solo al corregir. Quien la pasa pide la confirmacion. */
+  onDelete?: () => void
 }>) {
   const [assetId, setAssetId] = useState(initialAssetId)
   const vehicle = vehicles.find((v) => v.asset.id === assetId) ?? vehicles[0]
 
-  const [types, setTypes] = useState<ServiceTypeCode[]>(['OIL_CHANGE'])
-  const [odometer, setOdometer] = useState('')
-  const [date, setDate] = useState(today)
-  const [cost, setCost] = useState('')
-  const [notes, setNotes] = useState('')
-  const [vendor, setVendor] = useState(() => lastDetails(vehicle).vendor)
-  const [oilType, setOilType] = useState(() => lastDetails(vehicle).oilType)
-  const [photoUrl, setPhotoUrl] = useState('')
+  const [types, setTypes] = useState<ServiceTypeCode[]>(() =>
+    initial ? (parseServiceTypes(initial.type) as ServiceTypeCode[]) : ['OIL_CHANGE']
+  )
+  const [odometer, setOdometer] = useState(() =>
+    initial ? formatNumberInput(initial.odometer, 'integer') : ''
+  )
+  const [date, setDate] = useState(() => (initial ? initial.date.slice(0, 10) : today()))
+  const [cost, setCost] = useState(() =>
+    initial?.cost != null ? formatNumberInput(initial.cost, 'amount') : ''
+  )
+  const [notes, setNotes] = useState(initial?.notes ?? '')
+  const [vendor, setVendor] = useState(() => (initial ? initial.vendor ?? '' : lastDetails(vehicle).vendor))
+  const [oilType, setOilType] = useState(() =>
+    initial ? initial.oilType ?? '' : lastDetails(vehicle).oilType
+  )
+  const [photoUrl, setPhotoUrl] = useState(initial?.photoUrl ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -120,6 +139,8 @@ export function ServiceFormModal({
     let before: { odometer: number; date: string } | null = null
     let after: { odometer: number; date: string } | null = null
     for (const { record } of vehicle?.timeline ?? []) {
+      // El propio servicio no acota su correccion.
+      if (record.id === initial?.id) continue
       const d = record.date.slice(0, 10)
       if (d <= date) {
         if (!before || record.odometer > before.odometer) before = record
@@ -128,7 +149,7 @@ export function ServiceFormModal({
       }
     }
     return { before, after }
-  }, [vehicle, date])
+  }, [vehicle, date, initial?.id])
 
   let odometerProblem: string | null = null
   if (odometer.trim() && reading == null) {
@@ -181,9 +202,9 @@ export function ServiceFormModal({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 id="service-form-title" className="text-lg font-bold text-[#0D2942]">
-              Registrar servicio
+              {initial ? 'Corregir servicio' : 'Registrar servicio'}
             </h3>
-            {vehicles.length === 1 && vehicle && (
+            {(vehicles.length === 1 || initial) && vehicle && (
               <p className="text-sm text-gray-500">{vehicle.asset.name}</p>
             )}
           </div>
@@ -198,7 +219,7 @@ export function ServiceFormModal({
         </div>
 
         <div className="mt-5 space-y-5">
-          {vehicles.length > 1 && (
+          {vehicles.length > 1 && !initial && (
             <div>
               <label htmlFor="sf-vehicle" className="block text-sm font-medium text-gray-700">
                 Vehículo
@@ -325,7 +346,10 @@ export function ServiceFormModal({
             />
           </div>
 
-          <details className="group rounded-xl border border-gray-200">
+          <details
+            className="group rounded-xl border border-gray-200"
+            open={!!initial && !!(initial.cost != null || initial.notes || initial.photoUrl)}
+          >
             <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm [&::-webkit-details-marker]:hidden">
               <span className="font-medium text-gray-700">Más detalles</span>
               <span className="min-w-0 flex-1 truncate text-gray-500">
@@ -387,6 +411,17 @@ export function ServiceFormModal({
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             {error}
           </div>
+        )}
+
+        {onDelete && (
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={saving}
+            className="mt-5 text-sm font-medium text-red-600 hover:text-red-800 hover:underline disabled:opacity-50"
+          >
+            Borrar este servicio
+          </button>
         )}
 
         <div className="mt-6 flex gap-3">

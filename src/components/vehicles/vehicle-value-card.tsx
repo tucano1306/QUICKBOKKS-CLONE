@@ -10,6 +10,7 @@ import {
   Droplet,
   History,
   Info,
+  Pencil,
   PiggyBank,
   Plus,
   Receipt,
@@ -65,6 +66,8 @@ export function VehicleValueCard({
   alerts,
   onUpdateValue,
   onDeleteValuation,
+  onEditValuation,
+  onEditVehicle,
 }: Readonly<{
   name: string
   vin: string | null
@@ -73,6 +76,9 @@ export function VehicleValueCard({
   alerts: ValueAlertView[]
   onUpdateValue?: () => void
   onDeleteValuation?: (id: string) => void
+  onEditValuation?: (id: string) => void
+  /** Corregir el nombre, el VIN y los datos de la compra. */
+  onEditVehicle?: () => void
 }>) {
   const { summary: s, costs } = value
   const estimated = s.basis === 'estimate'
@@ -91,9 +97,21 @@ export function VehicleValueCard({
             </span>
             <div className="min-w-0">
               <h2 className="truncate text-xl font-bold text-[#0D2942] sm:text-2xl">{name}</h2>
-              <p className="truncate text-xs text-gray-500">
-                Comprado el {day(s.purchaseDate)}
-                {vin ? ` · VIN ${vin}` : ''}
+              <p className="text-xs text-gray-500">
+                <span className="break-all">
+                  Comprado el {day(s.purchaseDate)}
+                  {vin ? ` · VIN ${vin}` : ''}
+                </span>
+                {onEditVehicle && (
+                  <button
+                    type="button"
+                    onClick={onEditVehicle}
+                    className="ml-2 inline-flex items-center gap-1 font-semibold text-[#0077C5] hover:underline"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    Editar datos
+                  </button>
+                )}
               </p>
             </div>
           </div>
@@ -217,7 +235,13 @@ export function VehicleValueCard({
 
       <div className="grid gap-5 lg:grid-cols-[2fr_3fr]">
         <DepreciationBox value={value} />
-        <HistoryTable value={value} onDelete={onDeleteValuation} onAdd={onUpdateValue} />
+        <HistoryTable
+          value={value}
+          onDelete={onDeleteValuation}
+          onEdit={onEditValuation}
+          onEditPurchase={onEditVehicle}
+          onAdd={onUpdateValue}
+        />
       </div>
 
       <OwnershipBox value={value} />
@@ -403,8 +427,17 @@ function DepreciationBox({ value }: Readonly<{ value: VehicleValueData }>) {
 function HistoryTable({
   value,
   onDelete,
+  onEdit,
+  onEditPurchase,
   onAdd,
-}: Readonly<{ value: VehicleValueData; onDelete?: (id: string) => void; onAdd?: () => void }>) {
+}: Readonly<{
+  value: VehicleValueData
+  onDelete?: (id: string) => void
+  onEdit?: (id: string) => void
+  /** La fila de la compra se corrige en los datos del vehiculo. */
+  onEditPurchase?: () => void
+  onAdd?: () => void
+}>) {
   const s = value.summary
   type Row = { key: string; id?: string; date: string; value: number; source: string; mileage: number; estimated?: boolean }
   const rows: Row[] = [
@@ -448,7 +481,7 @@ function HistoryTable({
               <th className="py-2 pr-3 text-right font-medium">Valor</th>
               <th className="hidden py-2 pr-3 text-right font-medium sm:table-cell">Cambio</th>
               <th className="py-2 pr-3 font-medium">Fuente</th>
-              <th className="w-8" />
+              <th className="w-16" />
             </tr>
           </thead>
           <tbody>
@@ -478,7 +511,21 @@ function HistoryTable({
                       <span className="block text-xs text-gray-400">{miles(r.mileage)}</span>
                     )}
                   </td>
-                  <td className="py-2.5 text-right">
+                  <td className="whitespace-nowrap py-2.5 text-right">
+                    {(r.id ? onEdit : r.key === 'purchase' && onEditPurchase) && (
+                      <button
+                        type="button"
+                        onClick={() => (r.id ? onEdit?.(r.id) : onEditPurchase?.())}
+                        aria-label={
+                          r.id
+                            ? `Corregir la valoración de ${monthYear(r.date)}`
+                            : 'Corregir el precio y la fecha de compra'
+                        }
+                        className="rounded p-1 text-gray-400 transition hover:bg-blue-50 hover:text-[#0077C5]"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                    )}
                     {r.id && onDelete && (
                       <button
                         type="button"
